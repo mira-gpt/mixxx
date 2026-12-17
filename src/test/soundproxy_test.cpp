@@ -282,6 +282,43 @@ TEST_F(SoundSourceProxyTest, open) {
     }
 }
 
+TEST_F(SoundSourceProxyTest, furnaceSeekAndReplace) {
+    const auto fixture = qEnvironmentVariable("MIXXX_TEST_FURNACE_SONG");
+    if (fixture.isEmpty()) {
+        GTEST_SKIP() << "Set MIXXX_TEST_FURNACE_SONG to a Furnace song";
+    }
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    const auto path = directory.filePath(QStringLiteral("test song.FUR"));
+    ASSERT_TRUE(QFile::copy(fixture, path));
+    ASSERT_TRUE(SoundSourceProxy::isFileNameSupported(path));
+    auto provider = SoundSourceProxy::getPrimaryProviderForFileType(QStringLiteral("fur"));
+    ASSERT_TRUE(provider);
+    auto source = openAudioSource(path, provider);
+    ASSERT_TRUE(source);
+    constexpr SINT frames = 1024;
+    ASSERT_GE(source->frameLength(), 2 * frames);
+    const auto samples = source->getSignalInfo().frames2samples(frames);
+    mixxx::SampleBuffer first(samples);
+    mixxx::SampleBuffer again(samples);
+    const auto read = [&](SINT offset, mixxx::SampleBuffer& data) {
+        return source->readSampleFrames(mixxx::WritableSampleFrames(
+                mixxx::IndexRange::forward(offset, frames),
+                mixxx::SampleBuffer::WritableSlice(data))).frameLength();
+    };
+    ASSERT_EQ(frames, read(0, first));
+    ASSERT_EQ(frames, read(source->frameIndexMax() - frames, again));
+    ASSERT_EQ(frames, read(0, again));
+    expectDecodedSamplesEqual(samples, &first[0], &again[0], "Furnace seek");
+    ASSERT_TRUE(openAudioSource(path, provider));
+    ASSERT_TRUE(QFile::remove(path));
+    QFile replacement(path);
+    ASSERT_TRUE(replacement.open(QIODevice::WriteOnly));
+    ASSERT_GT(replacement.write("invalid"), 0);
+    replacement.close();
+    EXPECT_FALSE(openAudioSource(path, provider));
+}
+
 TEST_F(SoundSourceProxyTest, openEmptyFile) {
     const QStringList fileNameSuffixes = getFileNameSuffixes();
 

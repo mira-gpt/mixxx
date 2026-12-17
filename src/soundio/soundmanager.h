@@ -122,7 +122,7 @@ class SoundManager : public QObject {
     void updateDeviceChannels(SoundDevicePointer pDevice);
     bool isPipewireSelected() {
 #ifdef __PIPEWIRE__
-        return CmdlineArgs::Instance().getDeveloper() && m_pipewireEnabled;
+        return m_pipewireEnabled;
 #else
         return false;
 #endif
@@ -135,6 +135,7 @@ class SoundManager : public QObject {
                                 QStringLiteral("pipewire_patchbay_sync")),
                         false);
     }
+    PipewireEnumerator* pipewireEnumerator() const;
 
     CSAMPLE* getInputBuffer(const AudioInput& input) {
         if (!m_inputBuffers.contains(input)) {

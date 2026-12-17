@@ -34,6 +34,9 @@ QString SoundSource::getTypeFromUrl(const QUrl& url) {
 //static
 QString SoundSource::getTypeFromFile(const QFileInfo& fileInfo) {
     const QString fileSuffix = fileInfo.suffix().toLower().trimmed();
+    if (fileSuffix == QStringLiteral("fur")) {
+        return fileSuffix;
+    }
 
     if (fileSuffix == QStringLiteral("opus")) {
         // Bypass the insufficient mime type lookup from content for opus files

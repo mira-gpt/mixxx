@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <qtmetamacros.h>
 
 #include <gsl/pointers>
@@ -25,6 +27,7 @@ class ControlProxy;
 class ControlEncoder;
 class EffectsManager;
 class QString;
+class QTimer;
 class EngineDeck;
 
 constexpr int kUnreplaceDelay = 500;
@@ -50,6 +53,9 @@ class BaseTrackPlayer : public BasePlayer {
     virtual bool isTrackMenuControlAvailable() {
         return false;
     };
+    QString liveSourceName() const {
+        return m_liveSourceName;
+    }
 
   public slots:
 #ifdef __STEM__
@@ -77,6 +83,10 @@ class BaseTrackPlayer : public BasePlayer {
     void noVinylControlInputConfigured();
     void trackRatingChanged(int rating);
     void trackMenuChangeRequest(bool show);
+    void liveSourceChanged(const QString& name);
+
+  protected:
+    QString m_liveSourceName;
 };
 
 class BaseTrackPlayerImpl : public BaseTrackPlayer {
@@ -98,6 +108,8 @@ class BaseTrackPlayerImpl : public BaseTrackPlayer {
     /// TODO(XXX): Only exposed to let the passthrough AudioInput get
     /// connected. Delete me when EngineMixer supports AudioInput assigning.
     EngineDeck* getEngineDeck() const;
+    void startLiveSource(const QString& name, std::function<void()> disconnect);
+    void stopLiveSource();
 
     void setupEqControls() final;
 
@@ -170,6 +182,18 @@ class BaseTrackPlayerImpl : public BaseTrackPlayer {
     TrackId m_pPrevFailedTrackId;
     // non-owning reference. Owned by pMixingEngine.
     EngineDeck* m_pChannel;
+    std::function<void()> m_disconnectLiveSource;
+    std::unique_ptr<ControlObject> m_pLiveBpm;
+    std::unique_ptr<ControlObject> m_pLiveBeatPhase;
+    std::unique_ptr<ControlObject> m_pLiveBpmMode;
+    std::unique_ptr<ControlPushButton> m_pLiveBpmCycle;
+    std::unique_ptr<ControlPushButton> m_pLiveBpmAction;
+    QTimer* m_pLiveBpmTimer = nullptr;
+    quint64 m_liveBpmRevision = 0;
+    double m_liveTapTempo = 0.;
+    double m_volumeBeforeLive = 1.0;
+    bool m_pflBeforeLive = false;
+    bool m_mainBeforeLive = true;
     bool m_replaygainPending;
     EngineChannel* m_pChannelToCloneFrom;
 

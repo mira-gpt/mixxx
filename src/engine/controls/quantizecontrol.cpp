@@ -1,5 +1,7 @@
 #include "engine/controls/quantizecontrol.h"
 
+#include <algorithm>
+
 #include "control/controlobject.h"
 #include "control/controlpushbutton.h"
 #include "engine/controls/enginecontrol.h"
@@ -20,6 +22,10 @@ QuantizeControl::QuantizeControl(const QString& group,
     m_pCOPrevBeat->set(mixxx::audio::kInvalidFramePos.toEngineSamplePosMaybeInvalid());
     m_pCOClosestBeat = new ControlObject(ConfigKey(group, "beat_closest"));
     m_pCOClosestBeat->set(mixxx::audio::kInvalidFramePos.toEngineSamplePosMaybeInvalid());
+    m_pCOBeatGridPosition = new ControlObject(ConfigKey(group, "beatgrid_position"));
+    m_pCOBeatGridPosition->setReadOnly();
+    m_pMidiCycleFirst = new ControlObject(ConfigKey(group, "midi_cycle_first"));
+    m_pCOBeatGridPosition->forceSet(-2.0);
 }
 
 QuantizeControl::~QuantizeControl() {
@@ -27,9 +33,14 @@ QuantizeControl::~QuantizeControl() {
     delete m_pCONextBeat;
     delete m_pCOPrevBeat;
     delete m_pCOClosestBeat;
+    delete m_pCOBeatGridPosition;
+    delete m_pMidiCycleFirst;
 }
 
 void QuantizeControl::trackLoaded(TrackPointer pNewTrack) {
+    m_pMidiCycleFirst->set(0);
+    m_previousBeatIndex = -2;
+    m_pCOBeatGridPosition->forceSet(-2.0);
     if (pNewTrack) {
         m_pBeats = pNewTrack->getBeats();
         // Initialize prev and next beat as if current position was zero.
@@ -45,6 +56,8 @@ void QuantizeControl::trackLoaded(TrackPointer pNewTrack) {
 }
 
 void QuantizeControl::trackBeatsUpdated(mixxx::BeatsPointer pBeats) {
+    m_previousBeatIndex = -2;
+    m_pCOBeatGridPosition->forceSet(-2.0);
     m_pBeats = pBeats;
     const mixxx::audio::FramePos currentPosition = frameInfo().currentPosition;
     lookupBeatPositions(currentPosition);
@@ -90,6 +103,7 @@ void QuantizeControl::playPosChanged(mixxx::audio::FramePos position) {
         lookupBeatPositions(position);
     }
     updateClosestBeat(position);
+    updateBeatGridPosition(position);
 }
 
 void QuantizeControl::lookupBeatPositions(mixxx::audio::FramePos position) {
@@ -99,9 +113,27 @@ void QuantizeControl::lookupBeatPositions(mixxx::audio::FramePos position) {
         mixxx::audio::FramePos prevBeatPosition;
         mixxx::audio::FramePos nextBeatPosition;
         pBeats->findPrevNextBeats(position, &prevBeatPosition, &nextBeatPosition, false);
+        m_previousBeatIndex = -2;
+        const auto first = pBeats->firstBeat();
+        if (first.isValid() && prevBeatPosition.isValid() && nextBeatPosition.isValid()) {
+            m_previousBeatIndex =
+                    pBeats->iteratorFrom(prevBeatPosition) - pBeats->iteratorFrom(first);
+        }
         // FIXME: -1.0 is a valid frame position, should we set the COs to NaN?
         m_pCOPrevBeat->set(prevBeatPosition.toEngineSamplePosMaybeInvalid());
         m_pCONextBeat->set(nextBeatPosition.toEngineSamplePosMaybeInvalid());
+    }
+}
+
+void QuantizeControl::updateBeatGridPosition(mixxx::audio::FramePos position) {
+    const auto previous =
+            mixxx::audio::FramePos::fromEngineSamplePosMaybeInvalid(m_pCOPrevBeat->get());
+    const auto next =
+            mixxx::audio::FramePos::fromEngineSamplePosMaybeInvalid(m_pCONextBeat->get());
+    if (m_pBeats && m_previousBeatIndex >= -1 &&
+            previous.isValid() && next.isValid() && next > previous) {
+        const double fraction = std::clamp((position - previous) / (next - previous), 0.0, 1.0);
+        m_pCOBeatGridPosition->forceSet(m_previousBeatIndex + fraction);
     }
 }
 

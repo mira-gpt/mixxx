@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MixxxMIDIPreset mixxxVersion="2.5.0+" schemaVersion="1">
+    <info>
+        <name>Deck MIDI Clock</name>
+        <!-- Begin AI-generated text. -->
+        <description>Experimental MIDI Clock and transport output from one deck.</description>
+        <!-- End AI-generated text. -->
+    </info>
+    <settings>
+        <group label="Clock source">
+            <row orientation="vertical">
+                <option variable="start_on_bar" type="boolean" default="true"
+                        label="Use global MIDI clock (Mira build)"/>
+                <option variable="auto_first_bar" type="boolean" default="false"
+                        label="1. Takt-Ermittlung automatisch aktivieren"/>
+                <option variable="downbeat_offset" type="integer" min="0" max="3"
+                        default="0" label="Downbeat offset (beats)"/>
+            </row>
+        </group>
+    </settings>
+    <controller id="Deck MIDI Clock">
+        <scriptfiles>
+            <file filename="Deck-MIDI-Clock.js" functionprefix="DeckMidiClock"/>
+        </scriptfiles>
+        <controls/>
+        <outputs/>
+    </controller>
+</MixxxMIDIPreset>

@@ -168,6 +168,26 @@ LoopingControl::LoopingControl(const QString& group,
         m_beatLoops.append(pBeatLoop);
     }
 
+    auto* pSnapDeck = new ControlPushButton(ConfigKey(group, "snap_beat_to_midi"));
+    pSnapDeck->setParent(this);
+    auto* pSnapClock = new ControlPushButton(ConfigKey(group, "snap_midi_to_beat"));
+    pSnapClock->setParent(this);
+    auto* pPhaseJump = new ControlObject(ConfigKey(group, "midi_phase_jump"));
+    pPhaseJump->setParent(this);
+    pPhaseJump->connectValueChangeRequest(this,
+            [this](double delta) {
+                const auto beats = m_pBeats;
+                const auto pos = m_currentPosition.getValue();
+                if (!beats || !pos.isValid() || !std::isfinite(delta) ||
+                        delta == 0.0 || std::abs(delta) > 0.5) {
+                    return;
+                }
+                const auto target = beats->findNBeatsFromPosition(pos, delta);
+                if (target.isValid()) {
+                    seekExact(getSyncPositionInsideLoop(pos, target));
+                }
+            },
+            Qt::DirectConnection);
     m_pCOBeatJump = new ControlObject(ConfigKey(group, "beatjump"), false);
     connect(m_pCOBeatJump, &ControlObject::valueChanged,
             this, &LoopingControl::slotBeatJump, Qt::DirectConnection);

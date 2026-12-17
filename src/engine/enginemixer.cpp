@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <memory>
+#include "rigtorp/SPSCQueue.h"
 
 #include "audio/types.h"
 #include "control/controlaudiotaperpot.h"
@@ -11,6 +12,7 @@
 #include "effects/effectsmanager.h"
 #include "engine/channelmixer.h"
 #include "engine/channels/enginechannel.h"
+#include "engine/channels/enginedeck.h"
 #include "engine/effects/engineeffectsmanager.h"
 #include "engine/enginebuffer.h"
 #include "engine/enginedelay.h"
@@ -37,6 +39,22 @@ const QString kMainGroup = QStringLiteral("[Main]");
 const ConfigKey kInternalClockBpmKey{QStringLiteral("[InternalClock]"), QStringLiteral("bpm")};
 } // namespace
 
+struct EngineMixer::DjState {
+    struct Pending {
+        djtransport::Seek seek{};
+        bool nextBlock{false};
+    };
+    rigtorp::SPSCQueue<djtransport::Seek> instructions{16};
+    rigtorp::SPSCQueue<djtransport::Result> results{32};
+    std::array<Pending, 4> pending{};
+
+    void report(djtransport::Result result) {
+        const bool sent = results.try_push(result);
+        DEBUG_ASSERT(sent);
+        Q_UNUSED(sent);
+    }
+};
+
 EngineMixer::EngineMixer(UserSettingsPointer pConfig,
         const QString& group,
         EffectsManager* pEffectsManager,
@@ -51,6 +69,7 @@ EngineMixer::EngineMixer(UserSettingsPointer pConfig,
                   ConfigKey(group, "headEnabled"))),
           m_pBoothEnabled(std::make_unique<ControlObject>(
                   ConfigKey(group, "booth_enabled"))),
+          m_pDjState(std::make_unique<DjState>()),
           m_pChannelHandleFactory(pChannelHandleFactory),
           m_pEngineEffectsManager(pEffectsManager->getEngineEffectsManager()),
           m_outputBusBuffers({mixxx::SampleBuffer(kMaxEngineSamples),
@@ -235,6 +254,19 @@ std::span<const CSAMPLE> EngineMixer::getSidechainBuffer() const {
     return m_sidechainMix.span();
 }
 
+bool EngineMixer::queueDjSeek(const djtransport::Seek& seek) {
+    return m_pDjState->instructions.try_push(seek);
+}
+
+bool EngineMixer::nextDjResult(djtransport::Result* result) {
+    if (const auto* pFront = m_pDjState->results.front()) {
+        *result = *pFront;
+        m_pDjState->results.pop();
+        return true;
+    }
+    return false;
+}
+
 void EngineMixer::processChannels(std::size_t bufferSize) {
     // Update internal sync lock rate.
     m_pEngineSync->onCallbackStart(m_sampleRate, bufferSize);
@@ -323,12 +355,100 @@ void EngineMixer::processChannels(std::size_t bufferSize) {
         }
     }
 
+    auto& dj = *m_pDjState;
+    while (const auto* pSeek = dj.instructions.front()) {
+        auto slot = std::find_if(dj.pending.begin(), dj.pending.end(),
+                [pSeek](const auto& pending) { return pending.seek.target == pSeek->target; });
+        if (slot == dj.pending.end()) {
+            slot = std::find_if(dj.pending.begin(), dj.pending.end(),
+                    [](const auto& pending) { return !pending.seek.id; });
+        }
+        if (slot != dj.pending.end()) {
+            if (slot->seek.id) {
+                dj.report({slot->seek.id, -1, false});
+            }
+            *slot = {*pSeek, false};
+        } else {
+            dj.report({pSeek->id, -1, false});
+        }
+        dj.instructions.pop();
+    }
+    EngineDeck* pReference = nullptr;
+    for (auto& pending : dj.pending) {
+        const auto& seek = pending.seek;
+        if (!seek.id) {
+            continue;
+        }
+        auto* pSource = seek.reference->getEngineBuffer();
+        auto* pTarget = seek.target->getEngineBuffer();
+        if (pSource->djTrackGeneration() != seek.referenceGeneration ||
+                pTarget->djTrackGeneration() != seek.targetGeneration ||
+                !pTarget->djCanStart() || seek.target == pLeaderChannel ||
+                seek.reference->isPassthroughActive() || seek.target->isPassthroughActive()) {
+            dj.report({seek.id, -1, false});
+            pTarget->djPrefetch(-1);
+            pending = {};
+        } else {
+            pTarget->djPrefetch(seek.targetUs);
+            pReference = seek.reference;
+        }
+    }
+    if (pReference && pReference != pLeaderChannel) {
+        const auto first = m_activeChannels.begin() + 1;
+        const auto ref = std::find_if(first, m_activeChannels.end(), [pReference](const auto* info) {
+            return info->m_pChannel.get() == pReference;
+        });
+        if (ref != m_activeChannels.end()) {
+            std::rotate(first, ref, ref + 1);
+        }
+    }
+    djtransport::Span span{};
+    const auto frames = bufferSize / mixxx::kEngineChannelOutputCount.value();
     // Now that the list is built and ordered, do the processing.
     for (int i = activeChannelsStartIndex; i < m_activeChannels.size(); ++i) {
         ChannelInfo* pChannelInfo = m_activeChannels[i];
         auto& pChannel = pChannelInfo->m_pChannel;
         DEBUG_ASSERT(pChannelInfo->m_pBuffer.size() >= static_cast<SINT>(bufferSize));
-        pChannel->process(pChannelInfo->m_pBuffer.data(), bufferSize);
+        int startOffset = -1;
+        if (pReference && span.valid) {
+            for (auto& pending : dj.pending) {
+                const auto& seek = pending.seek;
+                if (!seek.id || seek.target != pChannel.get()) {
+                    continue;
+                }
+                const auto when = static_cast<double>(seek.whenUs);
+                const int offset = pending.nextBlock && !span.afterSeek
+                        ? 0
+                        : djtransport::frameOffset(span, when, frames);
+                if (offset >= static_cast<int>(frames)) {
+                    pending.nextBlock = true;
+                } else if (offset >= 0 && !(span.afterSeek && when <= span.beginUs)) {
+                    const bool started = seek.target->getEngineBuffer()->djStart(seek.targetUs);
+                    seek.target->getEngineBuffer()->djPrefetch(-1);
+                    dj.report({seek.id, offset, started});
+                    pending = {};
+                    if (started) {
+                        startOffset = offset;
+                    }
+                } else if (span.beginUs > when || (span.afterSeek && when == span.beginUs)) {
+                    seek.target->getEngineBuffer()->djPrefetch(-1);
+                    dj.report({seek.id, -1, false});
+                    pending = {};
+                }
+                break;
+            }
+        }
+        auto* buffer = pChannelInfo->m_pBuffer.data();
+        if (startOffset > 0) {
+            const auto prefix = startOffset * mixxx::kEngineChannelOutputCount.value();
+            SampleUtil::clear(buffer, prefix);
+            pChannel->process(buffer + prefix, bufferSize - prefix);
+        } else {
+            pChannel->process(buffer, bufferSize);
+        }
+        if (pChannel.get() == pReference) {
+            span = pReference->getEngineBuffer()->djTransportSpan();
+        }
 
         // Collect metadata for effects
         if (m_pEngineEffectsManager) {

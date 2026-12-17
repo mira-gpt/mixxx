@@ -13,6 +13,7 @@ class TapFilter : public QObject {
   public:
     TapFilter(QObject *pParent, int filterLength, mixxx::Duration maxInterval);
     virtual ~TapFilter();
+    void reset();
 
   public slots:
     void tap();

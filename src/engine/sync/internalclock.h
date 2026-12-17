@@ -77,6 +77,17 @@ class InternalClock : public QObject, public Clock, public Syncable {
     QScopedPointer<ControlLinPotmeter> m_pClockBpm;
     QScopedPointer<ControlObject> m_pClockBeatDistance;
     QScopedPointer<ControlPushButton> m_pSyncLeaderEnabled;
+    QScopedPointer<ControlObject> m_pMidiClockBpm;
+    QScopedPointer<ControlObject> m_pMidiClockPosition;
+    QScopedPointer<ControlObject> m_pMidiClockAnchor;
+    QScopedPointer<ControlObject> m_pMidiClockBeats;
+    QScopedPointer<ControlObject> m_pMidiClockBeat;
+    QScopedPointer<ControlObject> m_pMidiClockFirst;
+    QScopedPointer<ControlPushButton> m_pMidiClockOverride;
+    QScopedPointer<ControlPushButton> m_pMidiClockCycle;
+    QScopedPointer<ControlPushButton> m_pMidiClockReanchor;
+    QScopedPointer<ControlPushButton> m_pMidiClockBeatPrev;
+    QScopedPointer<ControlPushButton> m_pMidiClockBeatNext;
     SyncMode m_mode;
 
     mixxx::audio::SampleRate m_oldSampleRate;
@@ -94,4 +105,5 @@ class InternalClock : public QObject, public Clock, public Syncable {
     // The current number of frames accumulated since the last beat (e.g. beat
     // distance is m_dClockPosition / m_dBeatLength).
     double m_dClockPosition;
+    double m_midiClockPosition{0.0};
 };

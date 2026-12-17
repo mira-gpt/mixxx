@@ -66,6 +66,7 @@ class WTrackProperty : public WLabel, public TrackDropTarget {
 
   public slots:
     void slotTrackLoaded(TrackPointer pTrack);
+    void slotLiveSourceChanged(const QString& name);
     void slotLoadingTrack(TrackPointer pNewTrack, TrackPointer pOldTrack);
     void slotShowTrackMenuChangeRequest(bool show);
 
@@ -96,6 +97,7 @@ class WTrackProperty : public WLabel, public TrackDropTarget {
     TrackPointer m_pCurrentTrack;
 
     QString m_displayProperty;
+    QString m_liveSourceName;
     QString m_editProperty;
     bool m_propertyIsWritable;
     parented_ptr<QTimer> m_pSelectedClickTimer;

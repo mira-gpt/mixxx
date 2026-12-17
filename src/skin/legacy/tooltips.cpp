@@ -485,6 +485,29 @@ void Tooltips::addStandardTooltips() {
             << tr("Adjust Beatgrid")
             << tr("Adjust beatgrid to match another playing deck.");
 
+    add("midi_phase_snap")
+            << tr("Snap MIDI Beat")
+            << tr("Left-click to align this track to the MIDI clock. Right-click to align the global MIDI clock to this deck. Tempo stays unchanged.");
+
+    add("midi_clock_override")
+            << tr("MIDI Clock Mode")
+            << tr("Right-click to cycle Off, MIDI and Auto. Left-click to mark this moment as beat one. In Off, the mark is saved without sending MIDI.");
+
+    add("live_bpm_mode")
+            << tr("Live BPM Mode")
+            << tr("Right-click to cycle OFF, MANUAL, FILE and AUTO. Left-click to tap the tempo in MANUAL, analyze the last 16 seconds in FILE, or pause and resume detection in AUTO.");
+
+    add("midi_clock_beat_prev")
+            << tr("Previous MIDI Beat Number")
+            << tr("Count one beat back without moving playback or changing tempo.");
+    add("midi_clock_beat_next")
+            << tr("Next MIDI Beat Number")
+            << tr("Count one beat forward without moving playback or changing tempo.");
+
+    add("midi_clock_beats")
+            << tr("MIDI Clock Beat Count")
+            << tr("Number of beats before the outgoing beat markers wrap back to one.");
+
     add("beats_undo_adjustment")
             << tr("Revert last BPM/Beatgrid Change")
             << tr("Revert last BPM/Beatgrid Change of the loaded track.");

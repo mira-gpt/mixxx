@@ -27,4 +27,5 @@ class WNumberRate final : public WNumber {
 
   private:
     ControlProxy* m_pRateRatio;
+    ControlProxy* m_pLiveSource;
 };

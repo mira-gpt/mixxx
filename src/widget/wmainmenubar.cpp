@@ -129,6 +129,19 @@ void WMainMenuBar::initialize() {
         m_loadToDeckActions.push_back(pFileLoadSongToPlayer);
     }
 
+#ifdef __PIPEWIRE__
+    {
+        QMenu* pSources = pFileMenu->addMenu(tr("Load PipeWire Source…"));
+        for (unsigned int deck = 0; deck < kMaxLoadToDeckActions; ++deck) {
+            auto* pAction = pSources->addAction(tr("Deck %1").arg(deck + 1));
+            pAction->setVisible(false);
+            connect(pAction, &QAction::triggered,
+                    this, [this, deck] { emit loadPipewireToDeck(deck + 1); });
+            m_loadPipewireActions.push_back(pAction);
+        }
+    }
+#endif
+
     pFileMenu->addSeparator();
 
     QString quitTitle = tr("&Exit");
@@ -972,6 +985,10 @@ void WMainMenuBar::onNumberOfDecksChanged(int decks) {
     deck = 0;
     for (QAction* pLoadToDeck : std::as_const(m_loadToDeckActions)) {
         pLoadToDeck->setVisible(deck++ < decks);
+    }
+    deck = 0;
+    for (QAction* pLoadPipewire : std::as_const(m_loadPipewireActions)) {
+        pLoadPipewire->setVisible(deck++ < decks);
     }
 }
 

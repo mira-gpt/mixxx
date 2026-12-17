@@ -67,6 +67,11 @@
                     <Pos>0,0</Pos>
                     <Size>62f,42f</Size>
                     <Group><Variable name="Group"/></Group>
+                    <Connection>
+                      <ConfigKey><Variable name="Group"/>,live_source</ConfigKey>
+                      <Transform><Not/></Transform>
+                      <BindProperty>enabled</BindProperty>
+                    </Connection>
                   </BpmEditor>
                 </Children>
               </WidgetGroup><!-- BpmTapContainer -->
@@ -106,7 +111,14 @@
                   <ConfigKey persist="true">[LateNight],show_sync_button_compact</ConfigKey>
                   <BindProperty>visible</BindProperty>
                 </Connection>
+                <Connection>
+                  <ConfigKey><Variable name="Group"/>,live_source</ConfigKey>
+                  <Transform><Not/></Transform>
+                  <BindProperty>enabled</BindProperty>
+                </Connection>
               </WidgetGroup><!-- SyncBoxCompact -->
+              <Template src="skins:LateNight/controls/live_bpm_mode.xml"/>
+              <Template src="skins:LateNight/controls/midi_phase_snap.xml"/>
             </Children>
           </WidgetGroup><!-- BpmTapSyncContainer -->
 
@@ -237,6 +249,11 @@
               </WidgetStack>
 
             </Children>
+            <Connection>
+              <ConfigKey><Variable name="Group"/>,live_source</ConfigKey>
+              <Transform><Not/></Transform>
+              <BindProperty>enabled</BindProperty>
+            </Connection>
           </WidgetGroup><!-- RateControls -->
 
           <WidgetGroup><Size>0f,0me</Size></WidgetGroup>

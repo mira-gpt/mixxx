@@ -1,0 +1,28 @@
+<Template>
+  <PushButton>
+    <ObjectName>MidiPhaseSnap</ObjectName>
+    <TooltipId>midi_phase_snap</TooltipId>
+    <Size>62f,22f</Size>
+    <NumberStates>1</NumberStates>
+    <RightClickIsPushButton>true</RightClickIsPushButton>
+    <State>
+      <Number>0</Number>
+      <Text>MIDI</Text>
+      <Alignment>center</Alignment>
+      <Unpressed scalemode="STRETCH">skins:LateNight/<Variable name="BtnScheme"/>/buttons/btn_embedded_square.svg</Unpressed>
+      <Pressed scalemode="STRETCH">skins:LateNight/<Variable name="BtnScheme"/>/buttons/btn_embedded_square_active.svg</Pressed>
+    </State>
+    <Connection>
+      <ConfigKey><Variable name="Group"/>,snap_beat_to_midi</ConfigKey>
+      <ButtonState>LeftButton</ButtonState>
+      <ConnectValueToWidget>false</ConnectValueToWidget>
+      <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+    </Connection>
+    <Connection>
+      <ConfigKey><Variable name="Group"/>,snap_midi_to_beat</ConfigKey>
+      <ButtonState>RightButton</ButtonState>
+      <ConnectValueToWidget>false</ConnectValueToWidget>
+      <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+    </Connection>
+  </PushButton>
+</Template>

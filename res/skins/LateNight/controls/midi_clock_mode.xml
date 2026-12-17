@@ -1,0 +1,38 @@
+<Template>
+  <PushButton>
+    <TooltipId>midi_clock_override</TooltipId>
+    <ObjectName>MidiClockOverride</ObjectName>
+    <Size>52f,52f</Size>
+    <NumberStates>3</NumberStates>
+    <RightClickIsPushButton>true</RightClickIsPushButton>
+    <State>
+      <Number>0</Number>
+      <Unpressed scalemode="STRETCH">skins:LateNight/midi-clock-off.svg</Unpressed>
+      <Pressed scalemode="STRETCH">skins:LateNight/midi-clock-off.svg</Pressed>
+    </State>
+    <State>
+      <Number>1</Number>
+      <Unpressed scalemode="STRETCH">skins:LateNight/midi-clock-manual.svg</Unpressed>
+      <Pressed scalemode="STRETCH">skins:LateNight/midi-clock-manual.svg</Pressed>
+    </State>
+    <State>
+      <Number>2</Number>
+      <Unpressed scalemode="STRETCH">skins:LateNight/midi-clock-auto.svg</Unpressed>
+      <Pressed scalemode="STRETCH">skins:LateNight/midi-clock-auto.svg</Pressed>
+    </State>
+    <Connection>
+      <ConfigKey>[InternalClock],midi_clock_override</ConfigKey>
+      <ConnectValueFromWidget>false</ConnectValueFromWidget>
+    </Connection>
+    <Connection>
+      <ConfigKey>[InternalClock],midi_clock_reanchor</ConfigKey>
+      <ButtonState>LeftButton</ButtonState>
+      <ConnectValueToWidget>false</ConnectValueToWidget>
+    </Connection>
+    <Connection>
+      <ConfigKey>[InternalClock],midi_clock_cycle</ConfigKey>
+      <ButtonState>RightButton</ButtonState>
+      <ConnectValueToWidget>false</ConnectValueToWidget>
+    </Connection>
+  </PushButton>
+</Template>

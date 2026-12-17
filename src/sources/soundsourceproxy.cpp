@@ -19,6 +19,9 @@
 #endif
 #ifdef __SNDFILE__
 #include "sources/soundsourcesndfile.h"
+#ifdef Q_OS_LINUX
+#include "sources/soundsourcefurnace.h"
+#endif
 #endif
 #ifdef __FFMPEG__
 #include "sources/soundsourceffmpeg.h"
@@ -237,6 +240,11 @@ bool SoundSourceProxy::registerProviders() {
             std::make_shared<mixxx::SoundSourceProviderM4A>());
 #endif
 #ifdef __SNDFILE__
+#ifdef Q_OS_LINUX
+    if (auto provider = mixxx::makeFurnaceProvider()) {
+        registerSoundSourceProvider(&s_soundSourceProviders, provider);
+    }
+#endif
     // libsndfile is another fallback
     registerSoundSourceProvider(
             &s_soundSourceProviders,

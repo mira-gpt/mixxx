@@ -96,7 +96,18 @@ void WTrackProperty::slotTrackChanged(TrackId) {
     updateLabel();
 }
 
+void WTrackProperty::slotLiveSourceChanged(const QString& name) {
+    m_liveSourceName = name;
+    updateLabel();
+}
+
 void WTrackProperty::updateLabel() {
+    if (!m_liveSourceName.isEmpty()) {
+        setText(m_displayProperty == "title" || m_displayProperty == "titleInfo"
+                        ? tr("Live: %1").arg(m_liveSourceName)
+                        : QString());
+        return;
+    }
     if (m_pCurrentTrack) {
         setText(getPropertyStringFromTrack(m_displayProperty));
         return;

@@ -64,6 +64,7 @@ class WMainMenuBar : public QMenuBar {
     void createCrate();
     void createPlaylist();
     void loadTrackToDeck(int deck);
+    void loadPipewireToDeck(int deck);
     void reloadSkin();
     void rescanLibrary();
 #ifdef __ENGINEPRIME__
@@ -117,5 +118,6 @@ class WMainMenuBar : public QMenuBar {
     // TODO KeyboardEventFilterPointer ??
     std::shared_ptr<KeyboardEventFilter> m_pKeyboard;
     QList<QAction*> m_loadToDeckActions;
+    QList<QAction*> m_loadPipewireActions;
     QList<QAction*> m_vinylControlEnabledActions;
 };

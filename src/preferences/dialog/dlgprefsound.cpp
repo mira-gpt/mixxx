@@ -21,7 +21,6 @@
 #include "soundio/soundmanager.h"
 #include "soundio/soundmanagerconfig.h"
 #include "soundio/soundmanagerutil.h"
-#include "util/cmdlineargs.h"
 #include "util/rlimit.h"
 #include "util/scopedoverridecursor.h"
 
@@ -224,12 +223,12 @@ DlgPrefSound::DlgPrefSound(QWidget* pParent,
             &DlgPrefSound::micMonitorModeComboBoxChanged);
 
 #ifdef __PIPEWIRE__
-    if (CmdlineArgs::Instance().getDeveloper()) {
+    {
         m_pipewireCheckBox = make_parented<QCheckBox>(this);
         m_pipewireCheckBox->setText(tr("Use PipeWire API"));
 
         bool pipewireSelected = m_pSoundManager->isPipewireSelected();
-        m_pipewireCheckBox->setChecked(pipewireSelected);
+        m_pipewireCheckBox->setChecked(m_pSettings->getValue(kPipeWire, false));
         m_pipewireCheckBox->setSizePolicy(QSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed));
         apiComboBox->setDisabled(pipewireSelected);
         apiHBox->addWidget(m_pipewireCheckBox.get());
@@ -238,6 +237,9 @@ DlgPrefSound::DlgPrefSound(QWidget* pParent,
                 &QCheckBox::toggled,
                 this,
                 [this](bool) {
+                    if (m_loading) {
+                        return;
+                    }
                     m_settingsModified = true;
                     QMessageBox::information(this,
                             tr("Information"),
@@ -590,12 +592,10 @@ void DlgPrefSound::slotApply() {
 #endif
 
 #ifdef __PIPEWIRE__
-        if (CmdlineArgs::Instance().getDeveloper()) {
-            m_pSettings->set(kPipeWire, ConfigValue(m_pipewireCheckBox->isChecked()));
-            if (m_pSoundManager->isPipewireSelected()) {
-                m_pSettings->setValue(kForceBufferSize, m_forceBufferSize->isChecked());
-                m_pSettings->setValue(kForceSamplerate, m_forceSamplerate->isChecked());
-            }
+        m_pSettings->set(kPipeWire, ConfigValue(m_pipewireCheckBox->isChecked()));
+        if (m_pSoundManager->isPipewireSelected()) {
+            m_pSettings->setValue(kForceBufferSize, m_forceBufferSize->isChecked());
+            m_pSettings->setValue(kForceSamplerate, m_forceSamplerate->isChecked());
         }
 #endif
 
@@ -852,13 +852,10 @@ void DlgPrefSound::loadSettings(const SoundManagerConfig& config) {
     }
 
 #ifdef __PIPEWIRE__
-    if (CmdlineArgs::Instance().getDeveloper()) {
-        const bool pipewireSelected = m_pSoundManager->isPipewireSelected();
-        m_pipewireCheckBox->setChecked(pipewireSelected);
-        if (pipewireSelected) {
-            m_forceBufferSize->setChecked(m_pSettings->getValue(kForceBufferSize, false));
-            m_forceSamplerate->setChecked(m_pSettings->getValue(kForceSamplerate, false));
-        }
+    m_pipewireCheckBox->setChecked(m_pSettings->getValue(kPipeWire, false));
+    if (m_pSoundManager->isPipewireSelected()) {
+        m_forceBufferSize->setChecked(m_pSettings->getValue(kForceBufferSize, false));
+        m_forceSamplerate->setChecked(m_pSettings->getValue(kForceSamplerate, false));
     }
 #endif
 

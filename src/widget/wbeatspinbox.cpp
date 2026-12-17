@@ -2,6 +2,7 @@
 
 #include <QKeyEvent>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 
 #include "control/controlobject.h"
 #include "control/controlproxy.h"
@@ -42,9 +43,16 @@ WBeatSpinBox::WBeatSpinBox(QWidget* parent,
     m_valueControl.connectValueChanged(this, &WBeatSpinBox::slotControlValueChanged);
 }
 
-void WBeatSpinBox::setup(const QDomNode&, const SkinContext& context) {
+void WBeatSpinBox::setup(const QDomNode& node, const SkinContext& context) {
     m_scaleFactor = context.getScaleFactor();
     qobject_cast<WBeatLineEdit*>(lineEdit())->setScaleFactor(m_scaleFactor);
+    m_linearInteger = context.selectBool(node, "LinearInteger", false);
+    if (m_linearInteger) {
+        const QSignalBlocker blocker(this);
+        setDecimals(0);
+        setRange(context.selectInt(node, "MinValue"), context.selectInt(node, "MaxValue"));
+        setValue(m_valueControl.get());
+    }
 }
 
 void WBeatSpinBox::stepBy(int steps) {
@@ -53,7 +61,8 @@ void WBeatSpinBox::stepBy(int steps) {
     QString temp = text();
     int cursorPos = lineEdit()->cursorPosition();
     if (validate(temp, cursorPos) == QValidator::Acceptable) {
-        newValue = valueFromText(temp) * pow(2, steps);
+        const double current = valueFromText(temp);
+        newValue = m_linearInteger ? qBound(minimum(), current + steps, maximum()) : current * pow(2, steps);
     } else {
         // here we have an unacceptable edit, going back to the old value first
         newValue = oldValue;
@@ -81,6 +90,9 @@ QString WBeatSpinBox::fractionString(int numerator, int denominator) const {
 }
 
 QString WBeatSpinBox::textFromValue(double value) const {
+    if (m_linearInteger) {
+        return QDoubleSpinBox::textFromValue(value);
+    }
     double dWholePart, dFracPart;
     dFracPart = modf(value, &dWholePart);
 
@@ -162,6 +174,9 @@ QString WBeatSpinBox::textFromValue(double value) const {
 }
 
 double WBeatSpinBox::valueFromText(const QString& text) const {
+    if (m_linearInteger) {
+        return QDoubleSpinBox::valueFromText(text);
+    }
     if (text.count(" ") > 1 || text.count("/") > 1) {
         return value();
     }
@@ -191,7 +206,10 @@ double WBeatSpinBox::valueFromText(const QString& text) const {
             + locale().toDouble(sNumerator) / locale().toDouble(sDenominator);
 }
 
-QValidator::State WBeatSpinBox::validate(QString& input, int&) const {
+QValidator::State WBeatSpinBox::validate(QString& input, int& pos) const {
+    if (m_linearInteger) {
+        return QDoubleSpinBox::validate(input, pos);
+    }
     QRegularExpressionMatch blockListMatch = kBlockListRegex.match(input);
     if (blockListMatch.hasMatch()) {
         return QValidator::Invalid;

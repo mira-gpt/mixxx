@@ -103,6 +103,77 @@
           </Template>
 
           <WidgetGroup>
+            <Layout>vertical</Layout>
+            <Children>
+              <WidgetGroup>
+                <Size>52f,52f</Size>
+                <Layout>horizontal</Layout>
+                <BackPathHighlighted scalemode="STRETCH">skins:LateNight/midi-clock-first.svg</BackPathHighlighted>
+                <Children>
+                  <Template src="skins:LateNight/controls/midi_clock_mode.xml"/>
+                </Children>
+                <Connection>
+                  <ConfigKey>[InternalClock],midi_clock_first</ConfigKey>
+                  <BindProperty>highlight</BindProperty>
+                </Connection>
+              </WidgetGroup>
+              <WidgetGroup>
+                <Size>52f,20f</Size>
+                <Layout>vertical</Layout>
+                <Children>
+                  <Number>
+                    <ObjectName>MidiClockBeat</ObjectName>
+                    <Size>52f,20f</Size>
+                    <Alignment>center</Alignment>
+                    <NumberOfDigits>0</NumberOfDigits>
+                    <Connection>
+                      <ConfigKey>[InternalClock],midi_clock_beat</ConfigKey>
+                    </Connection>
+                    <Connection>
+                      <ConfigKey>[InternalClock],midi_clock_beat</ConfigKey>
+                      <BindProperty>visible</BindProperty>
+                    </Connection>
+                  </Number>
+                </Children>
+              </WidgetGroup>
+              <WidgetGroup>
+                <Size>52f,20f</Size>
+                <Layout>horizontal</Layout>
+                <Children>
+                  <Template src="skins:LateNight/controls/button_1state.xml">
+                    <SetVariable name="TooltipId">midi_clock_beat_prev</SetVariable>
+                    <SetVariable name="ObjectName">MidiClockStep</SetVariable>
+                    <SetVariable name="Size">26f,20f</SetVariable>
+                    <SetVariable name="BtnType"><Variable name="TopRegion_BtnType"/></SetVariable>
+                    <SetVariable name="BtnSize">square</SetVariable>
+                    <SetVariable name="Align">center</SetVariable>
+                    <SetVariable name="state_0_text">&lt;</SetVariable>
+                    <SetVariable name="ConfigKey">[InternalClock],midi_clock_beat_prev</SetVariable>
+                  </Template>
+                  <Template src="skins:LateNight/controls/button_1state.xml">
+                    <SetVariable name="TooltipId">midi_clock_beat_next</SetVariable>
+                    <SetVariable name="ObjectName">MidiClockStep</SetVariable>
+                    <SetVariable name="Size">26f,20f</SetVariable>
+                    <SetVariable name="BtnType"><Variable name="TopRegion_BtnType"/></SetVariable>
+                    <SetVariable name="BtnSize">square</SetVariable>
+                    <SetVariable name="Align">center</SetVariable>
+                    <SetVariable name="state_0_text">&gt;</SetVariable>
+                    <SetVariable name="ConfigKey">[InternalClock],midi_clock_beat_next</SetVariable>
+                  </Template>
+                </Children>
+              </WidgetGroup>
+              <BeatSpinBox>
+                <TooltipId>midi_clock_beats</TooltipId>
+                <Size>52f,24f</Size>
+                <Value>[InternalClock],midi_clock_beats</Value>
+                <LinearInteger>true</LinearInteger>
+                <MinValue>1</MinValue>
+                <MaxValue>127</MaxValue>
+              </BeatSpinBox>
+            </Children>
+          </WidgetGroup>
+
+          <WidgetGroup>
             <Size>2f,1min</Size>
             <Connection>
               <ConfigKey>[Master],skin_settings</ConfigKey>

@@ -12,6 +12,7 @@
 #include "control/controlpushbutton.h"
 #include "engine/channelhandle.h"
 #include "engine/channels/enginechannel.h"
+#include "engine/djtransport.h"
 #include "engine/effects/groupfeaturestate.h"
 #include "engine/engineobject.h"
 #include "preferences/usersettings.h"
@@ -75,6 +76,8 @@ class EngineMixer : public QObject, public AudioSource {
     void onInputDisconnected(const AudioInput& input);
 
     void process(const std::size_t bufferSize);
+    bool queueDjSeek(const djtransport::Seek& seek);
+    bool nextDjResult(djtransport::Result* result);
 
     // Add an EngineChannel to the mixing engine. This is not thread safe --
     // only call it before the engine has started mixing.
@@ -259,6 +262,8 @@ class EngineMixer : public QObject, public AudioSource {
     // m_activeTalkoverChannels with each channel that is active for the
     // respective output.
     void processChannels(std::size_t bufferSize);
+    struct DjState;
+    std::unique_ptr<DjState> m_pDjState;
 
     ChannelHandleFactoryPointer m_pChannelHandleFactory;
     void applyMainEffects(std::size_t bufferSize);

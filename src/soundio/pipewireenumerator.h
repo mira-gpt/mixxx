@@ -51,6 +51,17 @@ class PipewireEnumerator : public SoundDeviceEnumerator {
 
     QString getChannelString(uint32_t id, ChannelGroup channelGroup, bool input) const;
 
+    struct LiveSource {
+        uint32_t node;
+        quint64 serial;
+        QString name;
+        bool application;
+    };
+    QList<LiveSource> liveSources();
+    QString openLiveDeck(int deckIndex, uint32_t node, quint64 serial);
+    void closeLiveDeck(int deckIndex);
+    bool liveDeckConnected(int deckIndex);
+
   signals:
     void deviceAdded(SoundDevicePointer pDevice);
     void deviceRemoved(SoundDevicePointer pDevice);
@@ -85,6 +96,19 @@ class PipewireEnumerator : public SoundDeviceEnumerator {
     struct Node {
         std::vector<uint32_t> inputs;
         std::vector<uint32_t> outputs;
+        QString name;
+        quint64 serial = 0;
+        bool application = false;
+        bool mixxx = false;
+    };
+
+    struct LiveRoute {
+        pw_proxy* left;
+        pw_proxy* right;
+        uint32_t sourceLeft;
+        uint32_t sourceRight;
+        uint32_t destLeft;
+        uint32_t destRight;
     };
 
     struct PortPair {
@@ -190,6 +214,10 @@ class PipewireEnumerator : public SoundDeviceEnumerator {
             uint32_t outPortId,
             uint32_t inNodeI,
             uint32_t inPortId);
+    pw_proxy* createLinkProxy(uint32_t outNodeId, uint32_t outPortId,
+            uint32_t inNodeId, uint32_t inPortId, bool linger);
+    std::pair<uint32_t, uint32_t> liveSourcePorts(uint32_t node) const;
+    bool liveRouteConnected(const LiveRoute& route) const;
     void destroyLink(uint32_t id);
 
     void updateAudioLatencyUsage(SINT samplerate, SINT framesPerBuffer);
@@ -206,6 +234,8 @@ class PipewireEnumerator : public SoundDeviceEnumerator {
     std::unordered_map<uint32_t, Node> m_nodes;
     std::unordered_map<uint32_t, Port> m_ports;
     std::unordered_map<uint32_t, Link> m_links;
+    std::unordered_map<int, LiveRoute> m_liveRoutes;
+    int m_liveSyncSeq = -1;
     QList<mixxx::audio::SampleRate> m_samplerates;
 
     SoundManager* m_pSoundManager;

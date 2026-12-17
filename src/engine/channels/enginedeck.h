@@ -13,6 +13,8 @@ class EngineBuffer;
 class EngineMixer;
 class ControlPushButton;
 class ControlPotmeter;
+class LiveDeckBuffer;
+class LiveTempo;
 
 class EngineDeck : public EngineChannel, public AudioDestination {
     Q_OBJECT
@@ -64,6 +66,16 @@ class EngineDeck : public EngineChannel, public AudioDestination {
 
     // Return whether or not passthrough is active
     bool isPassthroughActive() const;
+    void setLiveSourceActive(bool active);
+    std::shared_ptr<LiveTempo> liveTempo() const {
+        return m_liveTempo;
+    }
+#ifdef __PIPEWIRE__
+    std::shared_ptr<LiveDeckBuffer> independentLiveBuffer() const {
+        return m_independentLiveBuffer;
+    }
+    void setIndependentLiveCapture(bool active);
+#endif
 
 #ifdef __STEM__
     // Clone the stem state (gain and volume) from deckToClone to this. Doesn't
@@ -123,7 +135,13 @@ class EngineDeck : public EngineChannel, public AudioDestination {
 
     // Begin vinyl passthrough fields
     QScopedPointer<ControlObject> m_pInputConfigured;
+    QScopedPointer<ControlObject> m_pLiveSource;
+    std::shared_ptr<LiveTempo> m_liveTempo;
     ControlPushButton* m_pPassing;
     bool m_bPassthroughIsActive;
     bool m_bPassthroughWasActive;
+#ifdef __PIPEWIRE__
+    std::shared_ptr<LiveDeckBuffer> m_independentLiveBuffer;
+    std::atomic<bool> m_independentLiveCapture{false};
+#endif
 };

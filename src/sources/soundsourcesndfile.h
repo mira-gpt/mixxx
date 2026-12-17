@@ -12,7 +12,7 @@
 
 namespace mixxx {
 
-class SoundSourceSndFile final : public SoundSource {
+class SoundSourceSndFile : public SoundSource {
   public:
     explicit SoundSourceSndFile(const QUrl& url);
     ~SoundSourceSndFile() override;
@@ -20,6 +20,7 @@ class SoundSourceSndFile final : public SoundSource {
     void close() override;
 
   protected:
+    OpenResult openFile(const QString& path);
     ReadableSampleFrames readSampleFramesClamped(
             const WritableSampleFrames& sampleFrames) override;
 

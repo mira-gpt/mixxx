@@ -26,12 +26,16 @@ class QuantizeControl : public EngineControl {
     // Update position of the closest beat based on existing previous and
     // next beat values.  Usually callers will call lookupBeatPositions first.
     void updateClosestBeat(mixxx::audio::FramePos position);
+    void updateBeatGridPosition(mixxx::audio::FramePos position);
     void playPosChanged(mixxx::audio::FramePos position);
 
     ControlPushButton* m_pCOQuantizeEnabled;
     ControlObject* m_pCONextBeat;
     ControlObject* m_pCOPrevBeat;
     ControlObject* m_pCOClosestBeat;
+    ControlObject* m_pCOBeatGridPosition;
+    ControlObject* m_pMidiCycleFirst;
+    int m_previousBeatIndex = -2;
 
     // m_pBeats is written from an engine worker thread
     mixxx::BeatsPointer m_pBeats;

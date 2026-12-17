@@ -22,6 +22,10 @@ WNumberRate::WNumberRate(const QString& group, QWidget* parent)
         : WNumber(parent) {
     m_pRateRatio = new ControlProxy(group, "rate_ratio", this, ControlFlag::NoAssertIfMissing);
     m_pRateRatio->connectValueChanged(this, &WNumberRate::setValue);
+    m_pLiveSource = new ControlProxy(group, "live_source", this, ControlFlag::NoAssertIfMissing);
+    m_pLiveSource->connectValueChanged(this, [this](double) {
+        setValue(m_pRateRatio->get());
+    });
 }
 
 void WNumberRate::setup(const QDomNode& node, const SkinContext& context) {
@@ -32,6 +36,10 @@ void WNumberRate::setup(const QDomNode& node, const SkinContext& context) {
 }
 
 void WNumberRate::setValue(double dValue) {
+    if (m_pLiveSource->toBool()) {
+        setText(m_skinText + tr("100%"));
+        return;
+    }
     const double digitFactor = pow(10, m_iNoDigits);
     // Calculate percentage rounded to the number of digits specified by iNoDigits
     const double percentage = round((dValue - 1) * 100.0 * digitFactor) / digitFactor;

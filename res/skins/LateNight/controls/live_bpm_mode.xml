@@ -1,0 +1,36 @@
+<Template>
+  <PushButton>
+    <ObjectName>LiveBpmMode</ObjectName>
+    <TooltipId>live_bpm_mode</TooltipId>
+    <Size>62f,22f</Size>
+    <NumberStates>6</NumberStates>
+    <RightClickIsPushButton>true</RightClickIsPushButton>
+    <BackPath scalemode="STRETCH">skins:LateNight/<Variable name="BtnScheme"/>/buttons/btn_flat_square.svg</BackPath>
+    <State><Number>0</Number><Text>OFF</Text><Alignment>center</Alignment></State>
+    <State><Number>1</Number><Text>MANUAL</Text><Alignment>center</Alignment></State>
+    <State><Number>2</Number><Text>FILE</Text><Alignment>center</Alignment></State>
+    <State><Number>3</Number><Text>AUTO</Text><Alignment>center</Alignment></State>
+    <State><Number>4</Number><Text>AUTO II</Text><Alignment>center</Alignment></State>
+    <State><Number>5</Number><Text>FILE...</Text><Alignment>center</Alignment></State>
+    <Connection>
+      <ConfigKey><Variable name="Group"/>,live_bpm_mode</ConfigKey>
+      <ConnectValueFromWidget>false</ConnectValueFromWidget>
+    </Connection>
+    <Connection>
+      <ConfigKey><Variable name="Group"/>,live_bpm_action</ConfigKey>
+      <ButtonState>LeftButton</ButtonState>
+      <ConnectValueToWidget>false</ConnectValueToWidget>
+      <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+    </Connection>
+    <Connection>
+      <ConfigKey><Variable name="Group"/>,live_bpm_cycle</ConfigKey>
+      <ButtonState>RightButton</ButtonState>
+      <ConnectValueToWidget>false</ConnectValueToWidget>
+      <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+    </Connection>
+    <Connection>
+      <ConfigKey><Variable name="Group"/>,live_source</ConfigKey>
+      <BindProperty>visible</BindProperty>
+    </Connection>
+  </PushButton>
+</Template>

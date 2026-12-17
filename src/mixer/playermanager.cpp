@@ -93,6 +93,14 @@ inline QString getDefaultSamplerPath(UserSettingsPointer pConfig) {
 
 } // anonymous namespace
 
+bool PlayerManager::queueDjSeek(const djtransport::Seek& seek) {
+    return m_pEngine->queueDjSeek(seek);
+}
+
+bool PlayerManager::nextDjResult(djtransport::Result* result) {
+    return m_pEngine->nextDjResult(result);
+}
+
 PlayerManager::PlayerManager(UserSettingsPointer pConfig,
         SoundManager* pSoundManager,
         EffectsManager* pEffectsManager,

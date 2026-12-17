@@ -95,5 +95,10 @@
         </Children>
       </WidgetGroup><!-- KeyControls -->
     </Children>
+    <Connection>
+      <ConfigKey><Variable name="Group"/>,live_source</ConfigKey>
+      <Transform><Not/></Transform>
+      <BindProperty>enabled</BindProperty>
+    </Connection>
   </WidgetGroup>
 </Template>

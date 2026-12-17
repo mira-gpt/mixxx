@@ -2,12 +2,19 @@
 
 #include <QMessageBox>
 #include <QMetaMethod>
+#include <QDir>
+#include <QTemporaryFile>
+#include <QFutureWatcher>
+#include <QTimer>
+#include <QtConcurrentRun>
 #include <memory>
+#include <sndfile.h>
 
 #include "control/controlencoder.h"
 #include "control/controlobject.h"
 #include "engine/channels/enginedeck.h"
 #include "engine/controls/enginecontrol.h"
+#include "engine/controls/livetempo.h"
 #include "engine/defs_keylock.h"
 #include "engine/engine.h"
 #include "engine/enginebuffer.h"
@@ -18,6 +25,7 @@
 #include "moc_basetrackplayer.cpp"
 #include "track/track.h"
 #include "util/sandbox.h"
+#include "util/tapfilter.h"
 #include "vinylcontrol/defs_vinylcontrol.h"
 #include "waveform/renderers/waveformwidgetrenderer.h"
 
@@ -26,6 +34,57 @@ namespace {
 constexpr double kNoTrackColor = -1;
 constexpr double kShiftCuesOffsetMillis = 10;
 constexpr double kShiftCuesOffsetSmallMillis = 1;
+enum class LiveBpmMode { Off, Manual, File, Auto };
+constexpr int kAutoPaused = 4;
+constexpr int kFileWorking = 5;
+
+struct LiveBpmResult {
+    quint64 revision;
+    double bpm;
+    double phase;
+    std::chrono::steady_clock::time_point sampled;
+};
+
+double analyzeLiveBpmFile(const LiveTempo::Snapshot& snapshot) {
+    if (snapshot.samples.empty()) {
+        return 0.;
+    }
+    QTemporaryFile file(QDir::temp().filePath(QStringLiteral("mixxx-bpm-XXXXXX.wav")));
+    if (!file.open()) {
+        return 0.;
+    }
+    SF_INFO info{};
+    info.samplerate = snapshot.sampleRate;
+    info.channels = 1;
+    info.format = SF_FORMAT_WAV | SF_FORMAT_FLOAT;
+    auto* out = sf_open_fd(file.handle(), SFM_WRITE, &info, SF_FALSE);
+    if (!out) {
+        return 0.;
+    }
+    const auto frames = static_cast<sf_count_t>(snapshot.samples.size());
+    const auto written = sf_writef_float(out, snapshot.samples.data(), frames);
+    if (sf_close(out) != 0 || written != frames) {
+        return 0.;
+    }
+    const auto path = QFile::encodeName(file.fileName());
+    file.close();
+    info = {};
+    auto* in = sf_open(path.constData(), SFM_READ, &info);
+    if (!in) {
+        return 0.;
+    }
+    soundtouch::BPMDetect detector(1, info.samplerate);
+    std::array<float, 4096> samples;
+    while (const auto count = sf_readf_float(in, samples.data(), samples.size())) {
+        if (count < 0) {
+            break;
+        }
+        detector.inputSamples(samples.data(), static_cast<int>(count));
+    }
+    sf_close(in);
+    const double bpm = detector.getBpm();
+    return bpm >= 55. && bpm <= 220. ? bpm : 0.;
+}
 const QString kEffectGroupFormat = QStringLiteral("[EqualizerRack1_%1_Effect1]");
 
 inline double trackColorToDouble(mixxx::RgbColor::optional_t color) {
@@ -316,6 +375,128 @@ BaseTrackPlayerImpl::BaseTrackPlayerImpl(
     // BPM and key of the current song
     m_pFileBPM = std::make_unique<ControlObject>(ConfigKey(getGroup(), "file_bpm"));
     m_pVisualBpm = std::make_unique<ControlObject>(ConfigKey(getGroup(), "visual_bpm"));
+    if (primaryDeck) {
+        m_pLiveBpm = std::make_unique<ControlObject>(ConfigKey(getGroup(), "live_bpm"));
+        m_pLiveBpm->setReadOnly();
+        m_pLiveBeatPhase = std::make_unique<ControlObject>(ConfigKey(getGroup(), "live_beat_phase"));
+        m_pLiveBeatPhase->setReadOnly();
+        m_pLiveBeatPhase->forceSet(-1.);
+        m_pLiveBpmTimer = new QTimer(this);
+        m_pLiveBpmMode = std::make_unique<ControlObject>(ConfigKey(getGroup(), "live_bpm_mode"));
+        m_pLiveBpmMode->setReadOnly();
+        m_pLiveBpmCycle = std::make_unique<ControlPushButton>(ConfigKey(getGroup(), "live_bpm_cycle"));
+        m_pLiveBpmAction = std::make_unique<ControlPushButton>(ConfigKey(getGroup(), "live_bpm_action"));
+        auto* tap = new TapFilter(this, 6, mixxx::Duration::fromMillis(1500));
+        tap->reset();
+        auto* watcher = new QFutureWatcher<LiveBpmResult>(this);
+        const auto startAnalysis = [this, watcher](bool file) {
+            if (watcher->isRunning()) {
+                return;
+            }
+            auto tempo = m_pChannel->liveTempo();
+            if (file) {
+                m_pLiveBpmMode->forceSet(kFileWorking);
+            }
+            watcher->setFuture(QtConcurrent::run([tempo, file,
+                                                        tapTempo = m_liveTapTempo,
+                                                        revision = m_liveBpmRevision] {
+                const auto sampled = std::chrono::steady_clock::now();
+                if (!file && tapTempo > 0.) {
+                    const auto hint = tempo->followTaps(tapTempo);
+                    return LiveBpmResult{revision, hint.bpm, hint.phase, sampled};
+                }
+                return LiveBpmResult{revision,
+                        file ? analyzeLiveBpmFile(tempo->snapshot(16)) : tempo->poll(),
+                        -1.,
+                        sampled};
+            }));
+        };
+        const auto publishBpm = [this](double bpm) {
+            m_pLiveBpm->forceSet(bpm);
+            m_pVisualBpm->set(bpm);
+        };
+        connect(m_pLiveBpmTimer, &QTimer::timeout, this, [startAnalysis] {
+            startAnalysis(false);
+        });
+        connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, publishBpm] {
+            const auto [revision, bpm, phase, sampled] = watcher->result();
+            if (revision != m_liveBpmRevision || m_liveSourceName.isEmpty()) {
+                return;
+            }
+            if (m_pLiveBpmMode->get() == kFileWorking) {
+                m_pLiveBpmMode->forceSet(static_cast<int>(LiveBpmMode::File));
+            }
+            if (m_pLiveBpmMode->get() == static_cast<int>(LiveBpmMode::Manual)) {
+                if (bpm > 0.) {
+                    const double current = m_pLiveBpm->get();
+                    const double step = std::clamp(.3 * (bpm - current), -.25, .25);
+                    if (std::abs(step) >= .02) {
+                        publishBpm(current + step);
+                    }
+                }
+                const double delay = std::chrono::duration<double>(
+                        std::chrono::steady_clock::now() - sampled).count();
+                const double nowPhase = phase + delay * bpm / 60.;
+                m_pLiveBeatPhase->forceSet(phase >= 0. && delay < .2
+                                ? nowPhase - std::floor(nowPhase)
+                                : -1.);
+            } else if (bpm > 0.) {
+                publishBpm(bpm);
+            }
+        });
+        connect(tap, &TapFilter::tapped, this, [this, publishBpm](double duration, int count) {
+            const double bpm = duration > 0. ? 60000. / duration : 0.;
+            if (count >= 2 && bpm >= 40. && bpm <= 300.) {
+                m_liveTapTempo = bpm;
+                publishBpm(bpm);
+                m_pLiveBpmTimer->start(1000);
+            }
+        });
+        connect(m_pLiveBpmCycle.get(), &ControlObject::valueChanged, this, [this, tap, publishBpm](double v) {
+            if (v <= 0. || m_liveSourceName.isEmpty()) {
+                return;
+            }
+            const auto display = static_cast<int>(m_pLiveBpmMode->get());
+            const int current = display == kAutoPaused ? static_cast<int>(LiveBpmMode::Auto) :
+                    display == kFileWorking ? static_cast<int>(LiveBpmMode::File) : display;
+            const int next = (current + 1) % 4;
+            ++m_liveBpmRevision;
+            m_liveTapTempo = 0.;
+            m_pLiveBeatPhase->forceSet(-1.);
+            tap->reset();
+            m_pLiveBpmMode->forceSet(next);
+            if (next == static_cast<int>(LiveBpmMode::Auto)) {
+                m_pLiveBpmTimer->start(1000);
+            } else {
+                m_pLiveBpmTimer->stop();
+                if (next == static_cast<int>(LiveBpmMode::Off)) {
+                    publishBpm(0.);
+                }
+            }
+        });
+        connect(m_pLiveBpmAction.get(), &ControlObject::valueChanged, this, [this, tap, startAnalysis](double v) {
+            if (v <= 0. || m_liveSourceName.isEmpty()) {
+                return;
+            }
+            const int mode = static_cast<int>(m_pLiveBpmMode->get());
+            if (mode == static_cast<int>(LiveBpmMode::Manual)) {
+                ++m_liveBpmRevision;
+                m_liveTapTempo = 0.;
+                m_pLiveBpmTimer->stop();
+                m_pLiveBeatPhase->forceSet(-1.);
+                tap->tap();
+            } else if (mode == static_cast<int>(LiveBpmMode::File)) {
+                startAnalysis(true);
+            } else if (mode == static_cast<int>(LiveBpmMode::Auto)) {
+                ++m_liveBpmRevision;
+                m_pLiveBpmTimer->stop();
+                m_pLiveBpmMode->forceSet(kAutoPaused);
+            } else if (mode == kAutoPaused) {
+                m_pLiveBpmMode->forceSet(static_cast<int>(LiveBpmMode::Auto));
+                m_pLiveBpmTimer->start(1000);
+            }
+        });
+    }
     m_pKey = make_parented<ControlProxy>(getGroup(), "file_key", this);
     m_pVisualKey = std::make_unique<ControlObject>(ConfigKey(getGroup(), "visual_key"));
 
@@ -358,6 +539,9 @@ BaseTrackPlayerImpl::BaseTrackPlayerImpl(
 }
 
 BaseTrackPlayerImpl::~BaseTrackPlayerImpl() {
+    if (m_disconnectLiveSource) {
+        std::exchange(m_disconnectLiveSource, {})();
+    }
     unloadTrack();
 }
 
@@ -419,6 +603,10 @@ void BaseTrackPlayerImpl::slotEjectTrack(double v) {
     if (v <= 0) {
         return;
     }
+    if (!m_liveSourceName.isEmpty()) {
+        stopLiveSource();
+        return;
+    }
 
     // Don't allow eject while playing a track. We don't need to lock to
     // call ControlObject::get() so this is fine.
@@ -458,6 +646,55 @@ void BaseTrackPlayerImpl::slotEjectTrack(double v) {
     }
 
     m_pChannel->getEngineBuffer()->ejectTrack();
+}
+
+void BaseTrackPlayerImpl::startLiveSource(
+        const QString& name, std::function<void()> disconnect) {
+    if (m_pLoadedTrack) {
+        m_pChannel->getEngineBuffer()->ejectTrack();
+    }
+    const ConfigKey volume(getGroup(), "volume");
+    m_volumeBeforeLive = ControlObject::get(volume);
+    m_pflBeforeLive = m_pChannel->isPflEnabled();
+    m_mainBeforeLive = m_pChannel->isMainMixEnabled();
+    ControlObject::set(volume, 0.0);
+    m_pChannel->setMainMix(true);
+    m_pChannel->setPfl(true);
+    m_pChannel->setLiveSourceActive(true);
+    m_pVisualBpm->set(0.);
+    if (m_pLiveBpmTimer) {
+        ++m_liveBpmRevision;
+        m_pLiveBpmMode->forceSet(static_cast<int>(LiveBpmMode::Off));
+    }
+    ControlObject::set(ConfigKey(getGroup(), "passthrough"), 1.0);
+    m_disconnectLiveSource = std::move(disconnect);
+    m_liveSourceName = name;
+    emit liveSourceChanged(m_liveSourceName);
+}
+
+void BaseTrackPlayerImpl::stopLiveSource() {
+    if (m_liveSourceName.isEmpty()) {
+        return;
+    }
+    ControlObject::set(ConfigKey(getGroup(), "passthrough"), 0.0);
+    m_pChannel->setLiveSourceActive(false);
+    if (m_pLiveBpmTimer) {
+        ++m_liveBpmRevision;
+        m_liveTapTempo = 0.;
+        m_pLiveBeatPhase->forceSet(-1.);
+        m_pLiveBpmTimer->stop();
+        m_pLiveBpmMode->forceSet(static_cast<int>(LiveBpmMode::Off));
+        m_pLiveBpm->forceSet(0.);
+        m_pVisualBpm->set(0.);
+    }
+    if (m_disconnectLiveSource) {
+        std::exchange(m_disconnectLiveSource, {})();
+    }
+    m_pChannel->setMainMix(m_mainBeforeLive);
+    m_pChannel->setPfl(m_pflBeforeLive);
+    ControlObject::set(ConfigKey(getGroup(), "volume"), m_volumeBeforeLive);
+    m_liveSourceName.clear();
+    emit liveSourceChanged(m_liveSourceName);
 }
 
 TrackPointer BaseTrackPlayerImpl::unloadTrack() {
@@ -564,6 +801,9 @@ void BaseTrackPlayerImpl::slotLoadTrack(TrackPointer pNewTrack,
         }
     }
 
+    if (pNewTrack) {
+        stopLiveSource();
+    }
     auto pOldTrack = unloadTrack();
 
     loadTrack(pNewTrack);

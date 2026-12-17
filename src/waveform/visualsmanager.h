@@ -37,6 +37,7 @@ class DeckVisuals {
 
     std::unique_ptr<ControlProxy> m_pPlayButton;
     std::unique_ptr<ControlProxy> m_pLoopEnabled;
+    ControlProxy m_liveSource;
 
     std::unique_ptr<ControlProxy> m_pEngineBpm;
     std::unique_ptr<ControlProxy> m_pVisualBpm;

@@ -1603,6 +1603,7 @@ add_library(
   src/mixer/samplerbank.cpp
   src/mixxxapplication.cpp
   src/mixxxmainwindow.cpp
+  src/mixer/localdjserver.cpp
   src/musicbrainz/chromaprinter.cpp
   src/musicbrainz/crc.cpp
   src/musicbrainz/gzip.cpp
@@ -3877,6 +3878,7 @@ if(PIPEWIRE)
     mixxx-lib
     PRIVATE
       src/soundio/pipewireenumerator.cpp
+      src/soundio/pipewirelivecapture.cpp
       src/soundio/sounddevicepipewire.cpp
   )
 endif()
@@ -4962,6 +4964,14 @@ endif()
 find_package(SndFile REQUIRED)
 target_link_libraries(mixxx-lib PRIVATE SndFile::sndfile)
 target_compile_definitions(mixxx-lib PUBLIC __SNDFILE__)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(mixxx-lib PRIVATE src/sources/soundsourcefurnace.cpp)
+  find_program(FURNACE_EXECUTABLE furnace HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../furnace/build")
+  if(FURNACE_EXECUTABLE)
+    set_property(SOURCE src/sources/soundsourcefurnace.cpp APPEND PROPERTY
+      COMPILE_DEFINITIONS "FURNACE_EXECUTABLE=\"${FURNACE_EXECUTABLE}\"")
+  endif()
+endif()
 if(SndFile_SUPPORTS_SET_COMPRESSION_LEVEL)
   target_compile_definitions(
     mixxx-lib

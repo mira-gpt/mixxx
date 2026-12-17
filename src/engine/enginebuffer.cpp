@@ -525,6 +525,7 @@ bool EngineBuffer::isReverse() const {
 
 // WARNING: Always called from the EngineWorker thread pool
 void EngineBuffer::slotTrackLoading() {
+    m_djTrackGeneration.fetchAndAddRelaxed(1);
     // Pause EngineBuffer from processing frames
     m_pause.lock();
     // Setting m_iTrackLoading inside a m_pause.lock ensures that
@@ -1178,6 +1179,14 @@ void EngineBuffer::processTrackLocked(
     }
 
     m_actual_speed = (m_playPos - playpos_old) / (bufferSize / 2) / baseSampleRate;
+    if (!paused && !is_scratching && !is_reverse && m_trackSampleRateOld.isValid() &&
+            playpos_old.isValid() && m_playPos.isValid() && m_playPos > playpos_old) {
+        const double usPerFrame = 1e6 / m_trackSampleRateOld.toDouble();
+        m_djTransportSpan = {playpos_old.value() * usPerFrame,
+                m_playPos.value() * usPerFrame,
+                true,
+                m_previousBufferSeek};
+    }
     // qDebug() << "Ramped Speed" << m_actual_speed / m_speed_old;
 
     for (const auto& pControl : std::as_const(m_engineControls)) {
@@ -1216,6 +1225,7 @@ void EngineBuffer::processTrackLocked(
 }
 
 void EngineBuffer::process(CSAMPLE* pOutput, const std::size_t bufferSize) {
+    m_djTransportSpan = {};
     // Bail if we receive a buffer size with incomplete sample frames. Assert in debug builds.
     VERIFY_OR_DEBUG_ASSERT((bufferSize % m_channelCount) == 0) {
         return;
@@ -1570,6 +1580,14 @@ void EngineBuffer::updateIndicators(double speed, std::size_t bufferSize) {
 void EngineBuffer::hintReader(const double dRate) {
     m_hintList.clear();
     m_pReadAheadManager->hintReader(dRate, &m_hintList, m_channelCount);
+    if (m_djPrefetchUs >= 0 && m_trackSampleRateOld.isValid()) {
+        const auto frame = std::round(m_djPrefetchUs * m_trackSampleRateOld.toDouble() / 1e6);
+        if (frame <= static_cast<double>(std::numeric_limits<SINT>::max()) &&
+                m_hintList.size() < 500) {
+            m_hintList.append(Hint{static_cast<SINT>(frame), Hint::kFrameCountForward,
+                    Hint::Type::HotCue});
+        }
+    }
 
     //if slipping, hint about virtual position so we're ready for it
     if (m_bSlipEnabledProcessing) {
@@ -1626,6 +1644,28 @@ void EngineBuffer::addControl(EngineControl* pControl) {
 
 bool EngineBuffer::isTrackLoaded() const {
     return (m_pCurrentTrack && m_iTrackLoading.loadAcquire() == 0);
+}
+
+bool EngineBuffer::djCanStart() const {
+    return isTrackLoaded() && !m_playButton->toBool() &&
+            !m_pPassthroughEnabled->toBool() && m_iSeekPhaseQueued.loadRelaxed() == 0 &&
+            m_channelCount <= mixxx::kEngineChannelOutputCount;
+}
+
+bool EngineBuffer::djStart(std::int64_t positionUs) {
+    if (!djCanStart()) {
+        return false;
+    }
+    const double trackSampleRate = m_pTrackSampleRate->get();
+    const auto position = mixxx::audio::FramePos(
+            std::round(positionUs * trackSampleRate / 1e6));
+    if (!(trackSampleRate > 0) || !position.isValid() || position >= getTrackEndPosition()) {
+        return false;
+    }
+    queueNewPlaypos(position, SEEK_EXACT);
+    const bool playing = updateIndicatorsAndModifyPlay(true, false);
+    m_playButton->setAndConfirm(playing ? 1.0 : 0.0);
+    return playing;
 }
 
 TrackPointer EngineBuffer::getLoadedTrack() const {

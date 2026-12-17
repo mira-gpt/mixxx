@@ -153,6 +153,14 @@ SoundManager::~SoundManager() {
     m_inputBuffers.clear();
 }
 
+PipewireEnumerator* SoundManager::pipewireEnumerator() const {
+#ifdef __PIPEWIRE__
+    return qobject_cast<PipewireEnumerator*>(m_pEnumerator.get());
+#else
+    return nullptr;
+#endif
+}
+
 QList<SoundDevicePointer> SoundManager::getDeviceList(
         const QString& filterAPI, bool bOutputDevices, bool bInputDevices) const {
     //qDebug() << "SoundManager::getDeviceList";

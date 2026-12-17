@@ -4,6 +4,7 @@
 
 #include "track/track.h"
 #include "util/painterscope.h"
+#include "waveform/renderers/midicycle.h"
 #include "waveform/renderers/waveformwidgetrenderer.h"
 #include "widget/wskincolor.h"
 
@@ -69,8 +70,9 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
             lastDisplayedPosition * trackSamples);
     auto it = trackBeats->iteratorFrom(startPosition);
 
-    // if no beat do not waste time saving/restoring painter
-    if (it == trackBeats->cend() || *it > endPosition) {
+    const auto midi = midiBeatLines(
+            m_pWaveformRenderer->getGroup(), *trackBeats, startPosition, endPosition);
+    if (midi.isEmpty() && (it == trackBeats->cend() || *it > endPosition)) {
         return;
     }
 
@@ -109,4 +111,20 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
 
     // Make sure to use constData to prevent detaches!
     painter->drawLines(m_beats.constData(), beatCount);
+    QPen firstPen(QColor(255, 45, 55, m_beatColor.alpha()));
+    firstPen.setWidthF(3 * beatPen.widthF());
+    QPen midiPen(QColor(26, 217, 255, m_beatColor.alpha()));
+    midiPen.setWidthF(2 * beatPen.widthF());
+    for (const auto& line : midi) {
+        const double point =
+                m_pWaveformRenderer->transformSamplePositionInRendererWorld(line.sample);
+        const double pos = qRound(point * devicePixelRatio) / devicePixelRatio;
+        const double top = line.first ? 0.25 : 0.75;
+        painter->setPen(line.first ? firstPen : midiPen);
+        if (orientation == Qt::Horizontal) {
+            painter->drawLine(QLineF(pos, top * rendererHeight, pos, rendererHeight));
+        } else {
+            painter->drawLine(QLineF(top * rendererWidth, pos, rendererWidth, pos));
+        }
+    }
 }

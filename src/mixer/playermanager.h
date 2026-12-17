@@ -9,6 +9,7 @@
 
 #include "analyzer/trackanalysisscheduler.h"
 #include "engine/channelhandle.h"
+#include "engine/djtransport.h"
 #include "preferences/usersettings.h"
 #include "track/track_decl.h"
 #include "util/parented_ptr.h"
@@ -114,6 +115,8 @@ class PlayerManager : public PlayerManagerInterface {
 
     // Return the number of players. Thread-safe.
     int numberOfDecks() const override;
+    bool queueDjSeek(const djtransport::Seek& seek);
+    bool nextDjResult(djtransport::Result* result);
 
     // Get the preview deck by its index.
     PreviewDeck* getPreviewDeck(int previewDeckIndex) const override;

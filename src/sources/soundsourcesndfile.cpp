@@ -78,13 +78,17 @@ SoundSourceSndFile::~SoundSourceSndFile() {
 SoundSource::OpenResult SoundSourceSndFile::tryOpen(
         OpenMode /*mode*/,
         const OpenParams& /*config*/) {
+    return openFile(getLocalFileName());
+}
+
+SoundSource::OpenResult SoundSourceSndFile::openFile(const QString& path) {
     DEBUG_ASSERT(!m_pSndFile);
     SF_INFO sfInfo;
     memset(&sfInfo, 0, sizeof(sfInfo));
 #ifdef __WINDOWS__
     // Note: we cannot use QString::toStdWString since QT 4 is compiled with
     // '/Zc:wchar_t-' flag and QT 5 not
-    const QString localFileName(QDir::toNativeSeparators(getLocalFileName()));
+    const QString localFileName(QDir::toNativeSeparators(path));
     const ushort* const fileNameUtf16 = localFileName.utf16();
     static_assert(sizeof(wchar_t) == sizeof(ushort), "QString::utf16(): wchar_t and ushort have different sizes");
     m_pSndFile = sf_wchar_open(
@@ -92,7 +96,7 @@ SoundSource::OpenResult SoundSourceSndFile::tryOpen(
             SFM_READ,
             &sfInfo);
 #else
-    m_pSndFile = sf_open(QFile::encodeName(getLocalFileName()), SFM_READ, &sfInfo);
+    m_pSndFile = sf_open(QFile::encodeName(path), SFM_READ, &sfInfo);
 #endif
 
     switch (sf_error(m_pSndFile)) {

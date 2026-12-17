@@ -103,6 +103,13 @@
                     </Children>
                   </Splitter><!-- SidebarCoverSplitter -->
 
+                  <ProfileImage>
+                    <ObjectName>LibraryProfileImage</ObjectName>
+                    <Path>mira/brand_bl.png</Path>
+                    <Size>me,40f</Size>
+                    <MaximumSize>40,</MaximumSize>
+                  </ProfileImage>
+
                 </Children>
               </WidgetGroup><!-- LibSidebarContainer -->
 

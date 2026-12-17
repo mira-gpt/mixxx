@@ -406,6 +406,12 @@ WOverview QLabel {
 
 /************** Waveforms *****************************************************/
 
+#MidiClockBeat {
+  color: #e5ddd2;
+  font-size: 15px;
+  font-weight: bold;
+}
+
 #StemChannel_ControlContainer {
   margin: 0px 3px 0px 2px;
 }
@@ -485,6 +491,10 @@ WSpinny { /*
 #RateControls {
   qproperty-layoutAlignment: 'AlignHCenter | AlignBottom';
   margin-left: 5px;
+}
+
+WPushButton#LiveBpmMode {
+  color: #e5dfd7;
 }
 
 WTrackProperty,

@@ -592,6 +592,22 @@ QList<QWidget*> LegacySkinParser::parseNode(const QDomElement& node) {
         result = wrapWidget(parseLabelWidget<WNumberDb>(node));
     } else if (nodeName == "Label") {
         result = wrapWidget(parseLabelWidget<WLabel>(node));
+    } else if (nodeName == "ProfileImage") {
+        const QString path = QDir::cleanPath(m_pContext->selectString(node, "Path"));
+        if (QDir::isRelativePath(path) && !path.contains(':') &&
+                path != ".." && !path.startsWith("../")) {
+            const QPixmap image(QDir(m_pConfig->getSettingsPath()).filePath(path));
+            if (!image.isNull()) {
+                auto* pLabel = new QLabel(m_pParent);
+                setupWidget(node, pLabel);
+                pLabel->setAlignment(Qt::AlignCenter);
+                pLabel->setPixmap(image.scaled(
+                        pLabel->maximumSize().boundedTo(QSize(256, 256)),
+                        Qt::KeepAspectRatio,
+                        Qt::SmoothTransformation));
+                result = wrapWidget(pLabel);
+            }
+        }
     } else if (nodeName == "StemLabel") {
 #ifdef __STEM__
         result = wrapWidget(parseStemLabelWidget(node));
@@ -1234,6 +1250,11 @@ QWidget* LegacySkinParser::parseTrackProperty(const QDomElement& node) {
             &BaseTrackPlayer::loadingTrack,
             pTrackProperty,
             &WTrackProperty::slotLoadingTrack);
+    connect(pPlayer,
+            &BaseTrackPlayer::liveSourceChanged,
+            pTrackProperty,
+            &WTrackProperty::slotLiveSourceChanged);
+    pTrackProperty->slotLiveSourceChanged(pPlayer->liveSourceName());
     connect(pTrackProperty,
             &WTrackProperty::trackDropped,
             m_pPlayerManager,

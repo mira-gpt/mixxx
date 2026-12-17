@@ -1,5 +1,10 @@
 #include "engine/sync/internalclock.h"
 
+#include <algorithm>
+#include <cmath>
+
+#include <QElapsedTimer>
+#include <QTimer>
 #include <QtDebug>
 
 #include "control/controllinpotmeter.h"
@@ -48,6 +53,67 @@ InternalClock::InternalClock(const QString& group, SyncableListener* pEngineSync
     m_pSyncLeaderEnabled->connectValueChangeRequest(
             this, &InternalClock::slotSyncLeaderEnabledChangeRequest, Qt::DirectConnection);
     m_pSyncLeaderEnabled->addAlias(ConfigKey(m_group, QStringLiteral("sync_master")));
+
+    m_pMidiClockBpm.reset(new ControlObject(ConfigKey(m_group, "midi_clock_bpm")));
+    m_pMidiClockPosition.reset(new ControlObject(ConfigKey(m_group, "midi_clock_position")));
+    m_pMidiClockPosition->setReadOnly();
+    m_pMidiClockAnchor.reset(new ControlObject(ConfigKey(m_group, "midi_clock_anchor")));
+    m_pMidiClockAnchor->setReadOnly();
+    m_pMidiClockAnchor->forceSet(-1.0);
+    m_pMidiClockBeats.reset(new ControlObject(ConfigKey(m_group, "midi_clock_beats")));
+    m_pMidiClockBeats->forceSet(16.0);
+    m_pMidiClockBeats->connectValueChangeRequest(
+            this,
+            [this](double beats) {
+                if (std::isfinite(beats)) {
+                    m_pMidiClockBeats->setAndConfirm(std::clamp(std::round(beats), 1.0, 127.0));
+                }
+            },
+            Qt::DirectConnection);
+    m_pMidiClockBeat.reset(new ControlObject(ConfigKey(m_group, "midi_clock_beat")));
+    m_pMidiClockFirst.reset(new ControlObject(ConfigKey(m_group, "midi_clock_first")));
+    m_pMidiClockReanchor.reset(new ControlPushButton(ConfigKey(m_group, "midi_clock_reanchor")));
+    m_pMidiClockBeatPrev.reset(new ControlPushButton(ConfigKey(m_group, "midi_clock_beat_prev")));
+    m_pMidiClockBeatNext.reset(new ControlPushButton(ConfigKey(m_group, "midi_clock_beat_next")));
+    m_pMidiClockOverride.reset(new ControlPushButton(ConfigKey(m_group, "midi_clock_override")));
+    m_pMidiClockCycle.reset(new ControlPushButton(ConfigKey(m_group, "midi_clock_cycle")));
+    m_pMidiClockOverride->setBehavior(mixxx::control::ButtonMode::Toggle, 3);
+    connect(m_pMidiClockCycle.data(),
+            &ControlObject::valueChanged,
+            this,
+            [this](double pressed) {
+                if (pressed > 0.) {
+                    m_pMidiClockOverride->set(
+                            (static_cast<int>(m_pMidiClockOverride->get()) + 1) % 3);
+                }
+            },
+            Qt::DirectConnection);
+    connect(m_pMidiClockReanchor.data(),
+            &ControlObject::valueChanged,
+            this,
+            [this](double pressed) {
+                if (pressed > 0.) {
+                    m_pMidiClockAnchor->forceSet(m_pMidiClockPosition->get());
+                }
+            },
+            Qt::DirectConnection);
+
+    auto* pMidiClockTimer = new QTimer(this);
+    pMidiClockTimer->setTimerType(Qt::PreciseTimer);
+    QElapsedTimer elapsed;
+    elapsed.start();
+    connect(pMidiClockTimer, &QTimer::timeout, this,
+            [this, elapsed, previousNs = qint64{0}, previousBpm = 0.0]() mutable {
+                const auto nowNs = elapsed.nsecsElapsed();
+                const double bpm = m_pMidiClockBpm->get();
+                if (previousBpm > 0.0 && std::isfinite(bpm) && bpm > 0.0 && bpm <= 400.0) {
+                    m_midiClockPosition += (nowNs - previousNs) * previousBpm / 60.0e9;
+                    m_pMidiClockPosition->forceSet(m_midiClockPosition);
+                }
+                previousNs = nowNs;
+                previousBpm = std::isfinite(bpm) && bpm > 0.0 && bpm <= 400.0 ? bpm : 0.0;
+            });
+    pMidiClockTimer->start(2);
 }
 
 InternalClock::~InternalClock() {

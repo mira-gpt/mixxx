@@ -9,6 +9,7 @@ DeckVisuals::DeckVisuals(const QString& group)
           m_trackLoaded(false),
           m_pPlayButton(std::make_unique<ControlProxy>(ConfigKey(group, "play"))),
           m_pLoopEnabled(std::make_unique<ControlProxy>(ConfigKey(group, "loop_enabled"))),
+          m_liveSource(group, "live_source", nullptr, ControlFlag::NoAssertIfMissing),
           m_pEngineBpm(std::make_unique<ControlProxy>(ConfigKey(group, "bpm"))),
           m_pVisualBpm(std::make_unique<ControlProxy>(ConfigKey(m_group, "visual_bpm"))),
           m_pEngineKey(std::make_unique<ControlProxy>(ConfigKey(group, "key"))),
@@ -46,7 +47,8 @@ void DeckVisuals::process(double remainingTimeTriggerSeconds) {
 
     // Update the BPM even more slowly
     m_SlowTickCnt = (m_SlowTickCnt + 1) % kSlowUpdateDivider;
-    if (m_SlowTickCnt == 0 || !trackLoaded) {
+    if ((m_SlowTickCnt == 0 || !trackLoaded) &&
+            !(m_liveSource.valid() && m_liveSource.toBool())) {
         m_pVisualBpm->set(m_pEngineBpm->get());
     }
     m_pVisualKey->set(m_pEngineKey->get());

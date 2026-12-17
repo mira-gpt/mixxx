@@ -14,8 +14,18 @@ TapFilter::TapFilter(QObject* pParent, int filterLength, mixxx::Duration maxInte
 TapFilter::~TapFilter() {
 }
 
+void TapFilter::reset() {
+    const QMutexLocker locker(&m_mutex);
+    m_mean.clear();
+    m_timer = PerformanceTimer{};
+}
+
 void TapFilter::tap() {
     auto locker = QMutexLocker(&m_mutex);
+    if (!m_timer.running()) {
+        m_timer.start();
+        return;
+    }
     mixxx::Duration elapsed = m_timer.restart();
     if (elapsed <= m_maxInterval) {
         double averageLength = m_mean.insert(elapsed.toDoubleMillis());

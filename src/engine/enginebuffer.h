@@ -3,6 +3,7 @@
 #include <gtest/gtest_prod.h>
 
 #include <QAtomicInt>
+#include "engine/djtransport.h"
 #include <QMutex>
 #include <initializer_list>
 
@@ -153,6 +154,11 @@ class EngineBuffer : public EngineObject {
     mixxx::audio::FramePos queuedSeekPosition() const;
 
     bool isTrackLoaded() const;
+    djtransport::Span djTransportSpan() const { return m_djTransportSpan; }
+    std::uint64_t djTrackGeneration() const { return m_djTrackGeneration.loadRelaxed(); }
+    bool djCanStart() const;
+    bool djStart(std::int64_t positionUs);
+    void djPrefetch(std::int64_t positionUs) { m_djPrefetchUs = positionUs; }
     TrackPointer getLoadedTrack() const;
     void ejectTrack();
 
@@ -493,6 +499,9 @@ class EngineBuffer : public EngineObject {
 
     // Is true if the previous buffer was silent due to pausing
     QAtomicInt m_iTrackLoading;
+    QAtomicInteger<std::uint64_t> m_djTrackGeneration{0};
+    djtransport::Span m_djTransportSpan{};
+    std::int64_t m_djPrefetchUs{-1};
     bool m_bPlayAfterLoading;
     // Records the sample rate so we can detect when it changes. Initialized to
     // 0 to guarantee we see a change on the first callback.

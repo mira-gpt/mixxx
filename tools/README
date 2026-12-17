@@ -28,3 +28,82 @@ This small program can be used directly to draw arbitrary rectangles on the Trak
 ```sh
 cd build && gcc  ../tools/traktor_s4_mk3_screen_test.c `pkg-config --cflags --libs libusb-1.0` -o traktor_s4_mk3_screen_test && ./traktor_s4_mk3_screen_test
 ```
+<!-- Begin AI-generated documentation. -->
+
+## Predominant melody prototype
+
+`melody_analysis.py` is an optional offline experiment, independent of the
+Mixxx player and library database. Use a Python environment with Essentia
+(tested with Python 3.12 and `essentia==2.1b6.dev1389`):
+
+```sh
+python tools/melody_analysis.py track.mp3 > melody.json
+python -m unittest discover -s tools -p test_melody_analysis.py
+```
+
+The JSON contains approximate notes, their start and end times in seconds,
+and raw confidence (not a probability). Use `--confidence` or
+`--min-note-ms` to trim less salient or very short notes.
+Unvoiced sections are left empty. A detected note is not a
+reliable identification of its instrument, and dense mixes may yield errors.
+
+Use `--bars` to get melody coverage per estimated four-beat bar. For a known
+beat grid, pass `--beat-grid beats.json` instead: a JSON array of times in
+seconds, starting at a known downbeat. Automatic mode assumes the first
+detected beat is a downbeat. Only complete bars are reported. Bars count
+observed pitch time directly, independent of the minimum note length.
+Below 10% coverage, the result is `unclear`, not “no melody”.
+
+Add `--visuals` for precomputed bass, mid and treble animation levels.
+Each frame holds three normalized values from 0 to 255. Frame `i` represents
+`start_us + i * step_us` microseconds from the start of the track. The
+frames are 10 ms apart and measure a centered audio window of about 46 ms;
+playback can interpolate between frames. If bars are requested, the beat grid
+also includes timestamps in microseconds. The visual levels are derived from
+the track, before any live EQ or fader changes.
+
+## Local Mixxx control socket (Linux)
+
+To opt in, start Mixxx with `MIXXX_LOCAL_SOCKET="$XDG_RUNTIME_DIR/mixxx.sock"`.
+The directory must belong to the desktop user and be inaccessible to other
+users. Mixxx does not replace an existing socket.
+
+Connect with `socat - UNIX-CONNECT:"$XDG_RUNTIME_DIR/mixxx.sock"` and type a
+command followed by Enter. `ping` and `status` return one line of JSON and
+close the connection. `watch` sends a snapshot and keeps the connection open
+for track loads, deck changes, play state changes and completed analyses.
+Each event carries the current deck snapshot. Track position is in
+microseconds. The protocol does not open a TCP port.
+
+`load {"path":"/absolute/path/to/track.wav"}` loads a local audio file
+without starting playback and returns the deck number after the load.
+Successful calls alternate between decks 1 and 2, starting with 1.
+The next deck is never replaced while it is playing.
+
+`play 1 0 [0] [0]` sets the playback state of decks 1 and 2, and
+optionally decks 3 and 4. Use `1` to play or resume and `0` to pause.
+Omitted decks are unchanged.
+
+`watch_visuals` is a private event stream for offline visualization. It
+adds track paths, playback rate, duration and mixer state. The first
+snapshot and transport events supply position anchors; fader changes
+carry no position. The regular `status` and `watch` responses do not
+include local track paths.
+
+`seek {"deck":2,"ref_deck":1,"ref_us":2063222435,"target_us":132232232}`
+schedules a paused target deck's start against deck 1. `curve` accepts
+`deck`, `ref_deck`, `control` (`volume`, `bass`, `mid` or `treble`)
+and ascending `points` as pairs of microseconds and levels from 0 to 1.
+Both return an action ID used by visual transport events. A curve uses
+smoothstep interpolation between points at the control rate; it isn't
+sample-rate automation.
+
+`speed {"deck":2,"bpm":128.5,"pitch":false}` sets target BPM with key
+lock. `pitch:true` turns key lock off. The command refuses an unknown
+BPM, a synced deck, or a target outside the deck's configured pitch range.
+
+`sync {"deck":2,"enabled":true}` sets the deck's native `sync_enabled`
+control. If the audio engine applies the setting later, the response has
+`confirmed:false`; watch for `sync_changed` or read `status`.
+
+<!-- End AI-generated documentation. -->

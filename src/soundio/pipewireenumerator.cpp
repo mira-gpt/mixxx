@@ -229,6 +229,12 @@ void PipewireEnumerator::deinitialize() {
 
     pw_thread_loop_stop(m_pPwThreadLoop);
 
+    for (const auto& route : std::views::values(m_liveRoutes)) {
+        pw_proxy_destroy(route.left);
+        pw_proxy_destroy(route.right);
+    }
+    m_liveRoutes.clear();
+
     // clear everything we get through registry
     m_soundDevices.clear();
     m_nodes.clear();
@@ -296,7 +302,17 @@ void PipewireEnumerator::registryEventGlobal(uint32_t id,
 
         std::string name = find_node_name(id, pProps);
 
-        m_nodes.insert_or_assign(id, Node{});
+        const char* serial = spa_dict_lookup(pProps, PW_KEY_OBJECT_SERIAL);
+        const char* appName = spa_dict_lookup(pProps, PW_KEY_APP_NAME);
+        const bool application = media_class && std::string_view(media_class).starts_with("Stream/Output/Audio");
+        const QString label = application && appName ? QString::fromUtf8(appName) : QString::fromUtf8(name);
+        m_nodes.insert_or_assign(id, Node{
+                .inputs = {},
+                .outputs = {},
+                .name = label,
+                .serial = serial ? QByteArray(serial).toULongLong() : 0,
+                .application = application,
+                .mixxx = label.contains(QStringLiteral("Mixxx"), Qt::CaseInsensitive)});
         auto pDevice = QSharedPointer<SoundDevicePipewire>::create(
                 m_pConfig, m_pSoundManager, this, id, name);
         emit deviceAdded(pDevice);
@@ -865,6 +881,18 @@ std::string PipewireEnumerator::createLink(uint32_t outNodeId,
         uint32_t outPortId,
         uint32_t inNodeId,
         uint32_t inPortId) {
+    if (auto* pProxy = createLinkProxy(outNodeId, outPortId, inNodeId, inPortId, true)) {
+        pw_proxy_destroy(pProxy);
+        return {};
+    }
+    return "Could not create PipeWire link";
+}
+
+pw_proxy* PipewireEnumerator::createLinkProxy(uint32_t outNodeId,
+        uint32_t outPortId,
+        uint32_t inNodeId,
+        uint32_t inPortId,
+        bool linger) {
     // qDebug() << "PipewireEnumerator::createLink" << outNodeId << outPortId <<
     // inNodeId << inPortId;
     spa_dict_item items[6];
@@ -879,24 +907,153 @@ std::string PipewireEnumerator::createLink(uint32_t outNodeId,
     items[props.n_items++] = SPA_DICT_ITEM_INIT(PW_KEY_LINK_OUTPUT_PORT, strOutPort.c_str());
     items[props.n_items++] = SPA_DICT_ITEM_INIT(PW_KEY_LINK_INPUT_NODE, strInNode.c_str());
     items[props.n_items++] = SPA_DICT_ITEM_INIT(PW_KEY_LINK_INPUT_PORT, strInPort.c_str());
-    items[props.n_items++] = SPA_DICT_ITEM_INIT(PW_KEY_OBJECT_LINGER, "true");
+    items[props.n_items++] = SPA_DICT_ITEM_INIT(PW_KEY_OBJECT_LINGER, linger ? "true" : "false");
 
-    struct pw_proxy* pProxy = static_cast<pw_proxy*>(pw_core_create_object(m_pPwCore,
+    return static_cast<pw_proxy*>(pw_core_create_object(m_pPwCore,
             "link-factory",
             PW_TYPE_INTERFACE_Link,
             PW_VERSION_LINK,
             &props,
             0));
-    if (pProxy) {
-        pw_proxy_destroy(pProxy);
+}
+
+std::pair<uint32_t, uint32_t> PipewireEnumerator::liveSourcePorts(uint32_t id) const {
+    const auto node = m_nodes.find(id);
+    if (node == m_nodes.end() || id == m_filterId || node->second.mixxx) {
         return {};
     }
+    for (const auto& link : std::views::values(m_links)) {
+        const auto src = m_ports.find(link.output);
+        const auto dst = m_ports.find(link.input);
+        if (src != m_ports.end() && dst != m_ports.end() &&
+                src->second.node == m_filterId && dst->second.node == id) {
+            return {};
+        }
+    }
+    const auto& outputs = node->second.outputs;
+    if (outputs.size() == 1) {
+        return {outputs.front(), outputs.front()};
+    }
+    uint32_t left = 0;
+    uint32_t right = 0;
+    for (uint32_t port : outputs) {
+        const auto& channel = m_ports.at(port).channel;
+        if (channel == "FL") {
+            left = port;
+        } else if (channel == "FR") {
+            right = port;
+        }
+    }
+    return {left, right};
+}
 
-    return "createLink failed: outNodeId: " +
-            std::to_string(outNodeId) +
-            "outPortId: " + std::to_string(outPortId) +
-            "inNodeId: " + std::to_string(inNodeId) +
-            "inPortId: " + std::to_string(inPortId);
+QList<PipewireEnumerator::LiveSource> PipewireEnumerator::liveSources() {
+    QList<LiveSource> sources;
+    if (!m_initialized) {
+        return sources;
+    }
+    pw_thread_loop_lock(m_pPwThreadLoop);
+    for (const auto& [id, node] : m_nodes) {
+        const auto [left, right] = liveSourcePorts(id);
+        if (node.serial && left && right) {
+            sources.append({id, node.serial, node.name, node.application});
+        }
+    }
+    pw_thread_loop_unlock(m_pPwThreadLoop);
+    return sources;
+}
+
+bool PipewireEnumerator::liveRouteConnected(const LiveRoute& route) const {
+    const auto linked = [this](uint32_t source, uint32_t dest) {
+        const auto port = m_ports.find(dest);
+        return port != m_ports.end() &&
+                std::ranges::any_of(port->second.links, [&](uint32_t id) {
+                    const auto link = m_links.find(id);
+                    return link != m_links.end() && link->second.output == source;
+                });
+    };
+    return linked(route.sourceLeft, route.destLeft) &&
+            linked(route.sourceRight, route.destRight);
+}
+
+QString PipewireEnumerator::openLiveDeck(int deckIndex, uint32_t id, quint64 serial) {
+    if (!m_initialized) {
+        return tr("PipeWire is not connected.");
+    }
+    pw_thread_loop_lock(m_pPwThreadLoop);
+    const auto open = [&]() -> QString {
+        const auto node = m_nodes.find(id);
+        const auto [left, right] = liveSourcePorts(id);
+        if (node == m_nodes.end() || node->second.serial != serial || !left || !right) {
+            return tr("This source is no longer available.");
+        }
+        const AudioInput input(AudioPathType::VinylControl,
+                0, mixxx::audio::ChannelCount::stereo(), deckIndex);
+        const auto deck = m_inputs.find(input);
+        if (deck == m_inputs.end()) {
+            return tr("The deck has no PipeWire input.");
+        }
+        const uint32_t destLeft = deck->second.left.id;
+        const uint32_t destRight = deck->second.right.id;
+        if (!m_ports.contains(destLeft) || !m_ports.contains(destRight)) {
+            return tr("The deck's PipeWire input is not ready.");
+        }
+        if (m_liveRoutes.contains(deckIndex) || !m_ports.at(destLeft).links.empty() ||
+                !m_ports.at(destRight).links.empty()) {
+            return tr("This deck already has an input. Unload or disconnect it first.");
+        }
+        auto* pLeft = createLinkProxy(id, left, m_filterId, destLeft, false);
+        auto* pRight = pLeft ? createLinkProxy(id, right, m_filterId, destRight, false) : nullptr;
+        if (pLeft && pRight) {
+            struct timespec deadline;
+            if (pw_thread_loop_get_time(m_pPwThreadLoop, &deadline, 500000000) == 0) {
+                m_liveSyncSeq = pw_core_sync(m_pPwCore, PW_ID_CORE, 0);
+                while (m_liveSyncSeq >= 0 &&
+                        pw_thread_loop_timed_wait_full(m_pPwThreadLoop, &deadline) == 0) {
+                }
+                m_liveSyncSeq = -1;
+            }
+            const LiveRoute route{pLeft, pRight, left, right, destLeft, destRight};
+            if (liveRouteConnected(route)) {
+                m_liveRoutes.emplace(deckIndex, route);
+                return {};
+            }
+        }
+        if (pLeft) {
+            pw_proxy_destroy(pLeft);
+        }
+        if (pRight) {
+            pw_proxy_destroy(pRight);
+        }
+        return tr("PipeWire could not connect both channels.");
+    };
+    const QString error = open();
+    pw_thread_loop_unlock(m_pPwThreadLoop);
+    return error;
+}
+
+void PipewireEnumerator::closeLiveDeck(int deckIndex) {
+    if (!m_initialized) {
+        return;
+    }
+    pw_thread_loop_lock(m_pPwThreadLoop);
+    if (const auto route = m_liveRoutes.find(deckIndex); route != m_liveRoutes.end()) {
+        pw_proxy_destroy(route->second.left);
+        pw_proxy_destroy(route->second.right);
+        m_liveRoutes.erase(route);
+    }
+    pw_thread_loop_unlock(m_pPwThreadLoop);
+}
+
+bool PipewireEnumerator::liveDeckConnected(int deckIndex) {
+    if (!m_initialized) {
+        return false;
+    }
+    pw_thread_loop_lock(m_pPwThreadLoop);
+    const auto route = m_liveRoutes.find(deckIndex);
+    const bool connected = route != m_liveRoutes.end() && liveRouteConnected(route->second);
+    pw_thread_loop_unlock(m_pPwThreadLoop);
+    return connected;
 }
 
 void PipewireEnumerator::registerInput(const AudioInput& input, AudioDestination*) {
@@ -1009,6 +1166,10 @@ void PipewireEnumerator::coreEventDone(uint32_t id, int seq) {
     qDebug() << "PipewireEnumerator::coreEventDone" << id << seq << m_coreSyncSeq;
     if (id == 0 && seq == m_coreSyncSeq) {
         QMetaObject::invokeMethod(m_pSoundManager, &SoundManager::devicesEnumerated);
+    }
+    if (id == PW_ID_CORE && seq == m_liveSyncSeq) {
+        m_liveSyncSeq = -1;
+        pw_thread_loop_signal(m_pPwThreadLoop, false);
     }
 }
 

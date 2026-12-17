@@ -59,6 +59,7 @@ const QString TRACKLOCATIONSTABLE_ID = QStringLiteral("id");
 const QString TRACKLOCATIONSTABLE_LOCATION = QStringLiteral("location");
 const QString TRACKLOCATIONSTABLE_FILENAME = QStringLiteral("filename");
 const QString TRACKLOCATIONSTABLE_DIRECTORY = QStringLiteral("directory");
+const QString LIBRARY_RELATIVE_PATH = QStringLiteral("relative_path");
 const QString TRACKLOCATIONSTABLE_FILESIZE = QStringLiteral("filesize");
 const QString TRACKLOCATIONSTABLE_FSDELETED = QStringLiteral("fs_deleted");
 const QString TRACKLOCATIONSTABLE_NEEDSVERIFICATION = QStringLiteral("needs_verification");

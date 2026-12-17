@@ -4,8 +4,14 @@
 #include <QCloseEvent>
 #include <QDebug>
 #include <QFileDialog>
+#include <QDialogButtonBox>
+#include <QLabel>
 #include <QOpenGLContext>
+#include <QPushButton>
+#include <QTimer>
+#include <QTreeWidget>
 #include <QUrl>
+#include <QVBoxLayout>
 
 #if defined(__LINUX__) && !defined(__ANDROID__)
 #include <QDBusConnection>
@@ -39,12 +45,19 @@
 #endif
 #include "library/library_prefs.h"
 #include "library/trackcollectionmanager.h"
+#include "mixer/localdjserver.h"
+#include "mixer/deck.h"
 #include "mixer/playerinfo.h"
 #include "mixer/playermanager.h"
 #include "recording/recordingmanager.h"
 #include "skin/legacy/launchimage.h"
 #include "skin/skinloader.h"
 #include "soundio/soundmanager.h"
+#ifdef __PIPEWIRE__
+#include "engine/channels/enginedeck.h"
+#include "soundio/pipewireenumerator.h"
+#include "soundio/pipewirelivecapture.h"
+#endif
 #include "sources/soundsourceproxy.h"
 #include "track/track.h"
 #include "util/debug.h"
@@ -220,6 +233,7 @@ void MixxxMainWindow::initialize() {
 
     auto pPlayerManager = m_pCoreServices->getPlayerManager();
     DEBUG_ASSERT(pPlayerManager);
+    LocalDjServer::startIfConfigured(pPlayerManager.get(), this);
     const QStringList visualGroups = pPlayerManager->getVisualPlayerGroups();
     for (const QString& group : visualGroups) {
         m_pVisualsManager->addDeck(group);
@@ -833,6 +847,11 @@ void MixxxMainWindow::connectMenuBar() {
             this,
             &MixxxMainWindow::slotFileLoadSongPlayer,
             Qt::UniqueConnection);
+    connect(m_pMenuBar,
+            &WMainMenuBar::loadPipewireToDeck,
+            this,
+            &MixxxMainWindow::slotFileLoadPipewirePlayer,
+            Qt::UniqueConnection);
 
     connect(m_pMenuBar,
             &WMainMenuBar::showKeywheel,
@@ -1058,6 +1077,160 @@ void MixxxMainWindow::slotFileLoadSongPlayer(int deck) {
 
         m_pCoreServices->getPlayerManager()->slotLoadToDeck(trackPath, deck);
     }
+}
+
+void MixxxMainWindow::slotFileLoadPipewirePlayer(int deck) {
+#ifdef __PIPEWIRE__
+    const auto pPlayers = m_pCoreServices->getPlayerManager();
+    const auto pSound = m_pCoreServices->getSoundManager();
+    auto* pPipe = pSound->pipewireEnumerator();
+    if (deck < 1 || deck > pPlayers->numberOfDecks()) {
+        return;
+    }
+    if (!pPipe && deck != 1) {
+        QMessageBox::information(this, tr("Load PipeWire Source"),
+                tr("With the current sound backend, independent PipeWire capture "
+                   "is available on Deck 1 only."));
+        return;
+    }
+    auto pCapture = std::make_shared<PipewireLiveCapture>();
+    Deck* pDeck = pPlayers->getDeck(deck - 1);
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Load PipeWire Source to Deck %1").arg(deck));
+    auto* pLayout = new QVBoxLayout(&dialog);
+    auto* pStatus = new QLabel(&dialog);
+    pStatus->setWordWrap(true);
+    pLayout->addWidget(pStatus);
+    auto* pSources = new QTreeWidget(&dialog);
+    pSources->setHeaderHidden(true);
+    pSources->setSelectionMode(QAbstractItemView::SingleSelection);
+    pLayout->addWidget(pSources);
+    auto* pButtons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    auto* pLoad = pButtons->addButton(tr("Load"), QDialogButtonBox::AcceptRole);
+    auto* pRefresh = pButtons->addButton(tr("Refresh"), QDialogButtonBox::ActionRole);
+    auto* pUnload = pButtons->addButton(tr("Unload"), QDialogButtonBox::ActionRole);
+    pLayout->addWidget(pButtons);
+    const auto updateButtons = [&] {
+        const auto* pItem = pSources->currentItem();
+        const bool hasSource = !pDeck->liveSourceName().isEmpty();
+        pUnload->setEnabled(hasSource);
+        pLoad->setEnabled(pItem && pItem->parent() && !hasSource);
+        pStatus->setText(hasSource
+                        ? tr("Loaded: %1. Unload it before choosing another source.")
+                                  .arg(pDeck->liveSourceName())
+                        : tr("Choose a live source. It starts in headphone cue with the deck fader down. "
+                             "Apps play through Mixxx until unloaded. Device sources are monitored."));
+    };
+    const auto refresh = [&] {
+        pSources->clear();
+        auto* pApps = new QTreeWidgetItem(pSources, {tr("Apps")});
+        auto* pDevices = new QTreeWidgetItem(pSources, {tr("Devices")});
+        pApps->setFlags(pApps->flags() & ~Qt::ItemIsSelectable);
+        pDevices->setFlags(pDevices->flags() & ~Qt::ItemIsSelectable);
+        const auto appendSource = [&](const auto& source) {
+            auto* pItem = new QTreeWidgetItem(
+                    source.application ? pApps : pDevices, {source.name});
+            pItem->setData(0, Qt::UserRole, source.node);
+            pItem->setData(0, Qt::UserRole + 1, QVariant::fromValue(source.serial));
+            pItem->setData(0, Qt::UserRole + 2, source.application);
+        };
+        if (pPipe) {
+            for (const auto& source : pPipe->liveSources()) {
+                if (!source.application) {
+                    appendSource(source);
+                }
+            }
+        }
+        for (const auto& source : pCapture->sources()) {
+            if (!pPipe || source.application) {
+                appendSource(source);
+            }
+        }
+        pSources->expandAll();
+        updateButtons();
+    };
+    connect(pRefresh, &QPushButton::clicked, &dialog, refresh);
+    connect(pSources, &QTreeWidget::itemSelectionChanged, &dialog, updateButtons);
+    connect(pButtons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(pDeck, &BaseTrackPlayer::liveSourceChanged, &dialog, updateButtons);
+    connect(pUnload, &QPushButton::clicked, &dialog, [pDeck] {
+        pDeck->stopLiveSource();
+    });
+    connect(pLoad, &QPushButton::clicked, &dialog, [&] {
+        const auto* pItem = pSources->currentItem();
+        if (!pItem || !pItem->parent() || !pDeck->liveSourceName().isEmpty()) {
+            return;
+        }
+        if (ControlObject::get(ConfigKey(pDeck->getGroup(), "play")) > 0) {
+            QMessageBox::information(&dialog, dialog.windowTitle(),
+                    tr("Stop the deck before loading a live source."));
+            return;
+        }
+        const auto node = pItem->data(0, Qt::UserRole).toUInt();
+        const auto serial = pItem->data(0, Qt::UserRole + 1).toULongLong();
+        const bool independent = !pPipe || pItem->data(0, Qt::UserRole + 2).toBool();
+        auto* pEngineDeck = pDeck->getEngineDeck();
+        if (independent && ControlObject::toBool(ConfigKey(pDeck->getGroup(), "input_configured"))) {
+            QMessageBox::information(&dialog, dialog.windowTitle(),
+                    tr("This deck already has an input. Disconnect it first."));
+            return;
+        }
+        const QString error = independent
+                ? pCapture->open(node, serial, pEngineDeck->independentLiveBuffer())
+                : pPipe->openLiveDeck(deck - 1, node, serial);
+        if (!error.isEmpty()) {
+            if (independent) {
+                pCapture = std::make_shared<PipewireLiveCapture>();
+            }
+            QMessageBox::warning(&dialog, dialog.windowTitle(), error);
+            refresh();
+            return;
+        }
+        const std::weak_ptr<SoundManager> pWeakSound = pSound;
+        const std::weak_ptr<PipewireLiveCapture> pWeakCapture = pCapture;
+        if (independent) {
+            pEngineDeck->setIndependentLiveCapture(true);
+            pDeck->startLiveSource(pItem->text(0), [pEngineDeck, capture = std::move(pCapture)]() mutable {
+                pEngineDeck->setIndependentLiveCapture(false);
+                capture.reset();
+            });
+        } else {
+            pDeck->startLiveSource(pItem->text(0), [pWeakSound, deck] {
+                if (auto pManager = pWeakSound.lock()) {
+                    if (auto* pEnumerator = pManager->pipewireEnumerator()) {
+                        pEnumerator->closeLiveDeck(deck - 1);
+                    }
+                }
+            });
+        }
+        auto* pWatch = new QTimer(pDeck);
+        connect(pDeck, &BaseTrackPlayer::liveSourceChanged, pWatch, [pWatch](const QString& name) {
+            if (name.isEmpty()) {
+                pWatch->stop();
+                pWatch->deleteLater();
+            }
+        });
+        connect(pWatch, &QTimer::timeout, pDeck, [pWeakSound, pWeakCapture, independent, pDeck, deck] {
+            auto pManager = pWeakSound.lock();
+            auto* pEnumerator = pManager ? pManager->pipewireEnumerator() : nullptr;
+            auto pCapture = pWeakCapture.lock();
+            const bool connected = independent ? pCapture && pCapture->connected()
+                                               : pEnumerator && pEnumerator->liveDeckConnected(deck - 1);
+            if (!connected) {
+                pDeck->stopLiveSource();
+            }
+        });
+        pWatch->start(300);
+        dialog.accept();
+    });
+    connect(pSources, &QTreeWidget::itemDoubleClicked, &dialog,
+            [pLoad](QTreeWidgetItem*, int) { pLoad->click(); });
+    refresh();
+    dialog.resize(495, 380);
+    dialog.exec();
+#else
+    Q_UNUSED(deck);
+#endif
 }
 
 void MixxxMainWindow::slotDeveloperTools(bool visible) {

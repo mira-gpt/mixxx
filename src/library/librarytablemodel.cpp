@@ -26,7 +26,14 @@ void LibraryTableModel::setTableModel() {
             << "'' AS " + LIBRARYTABLE_PREVIEW
             // For sorting the cover art column we give LIBRARYTABLE_COVERART
             // the same value as the cover digest.
-            << LIBRARYTABLE_COVERART_DIGEST + " AS " + LIBRARYTABLE_COVERART;
+            << LIBRARYTABLE_COVERART_DIGEST + " AS " + LIBRARYTABLE_COVERART
+            << QStringLiteral(
+                       "substr(track_locations.location, 1 + coalesce(("
+                       "SELECT max(length(rtrim(d.directory, '/') || '/')) "
+                       "FROM directories AS d WHERE d.directory <> '' AND "
+                       "instr(track_locations.location, rtrim(d.directory, '/') || '/') = 1"
+                       "), 0)) AS ") +
+                    LIBRARY_RELATIVE_PATH;
 
     QSqlQuery query(m_database);
     query.prepare(
@@ -44,6 +51,7 @@ void LibraryTableModel::setTableModel() {
     tableColumns << LIBRARYTABLE_ID;
     tableColumns << LIBRARYTABLE_PREVIEW;
     tableColumns << LIBRARYTABLE_COVERART;
+    tableColumns << LIBRARY_RELATIVE_PATH;
     setTable(tableName,
             LIBRARYTABLE_ID,
             std::move(tableColumns),

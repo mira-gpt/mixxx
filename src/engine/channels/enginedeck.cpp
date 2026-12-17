@@ -1,18 +1,45 @@
 #include "engine/channels/enginedeck.h"
 
 #include <QStringView>
+#include <utility>
 
+#include "control/control.h"
 #include "control/controlpushbutton.h"
 #include "effects/effectsmanager.h"
 #include "engine/controls/bpmcontrol.h"
+#include "engine/controls/livetempo.h"
 #include "engine/effects/engineeffectsmanager.h"
 #include "engine/effects/groupfeaturestate.h"
 #include "engine/enginebuffer.h"
 #include "engine/enginepregain.h"
 #include "moc_enginedeck.cpp"
+#ifdef __PIPEWIRE__
+#include "soundio/livedeckbuffer.h"
+#include "soundio/pipewirelivecapture.h"
+#endif
 #include "track/track.h"
 #include "util/assert.h"
 #include "util/sample.h"
+
+namespace {
+template<typename Behavior>
+class DeckRateBehavior final : public Behavior {
+  public:
+    template<typename... Args>
+    explicit DeckRateBehavior(const QSharedPointer<ControlDoublePrivate>& liveSource,
+            Args&&... args)
+            : Behavior(std::forward<Args>(args)...),
+              m_liveSource(liveSource) {
+    }
+
+    bool setFilter(double* value) override {
+        return m_liveSource->get() == 0.0 && Behavior::setFilter(value);
+    }
+
+  private:
+    const QSharedPointer<ControlDoublePrivate> m_liveSource;
+};
+}
 
 EngineDeck::EngineDeck(
         const ChannelHandleAndGroup& handleGroup,
@@ -30,8 +57,10 @@ EngineDeck::EngineDeck(
           m_activeStemCount(0),
 #endif
           m_pInputConfigured(new ControlObject(ConfigKey(getGroup(), "input_configured"))),
+          m_pLiveSource(new ControlObject(ConfigKey(getGroup(), "live_source"))),
           m_pPassing(new ControlPushButton(ConfigKey(getGroup(), "passthrough"))) {
     m_pInputConfigured->setReadOnly();
+    m_pLiveSource->setReadOnly();
     // Set up passthrough utilities and fields
     m_pPassing->setButtonMode(mixxx::control::ButtonMode::PowerWindow);
     m_bPassthroughIsActive = false;
@@ -56,6 +85,27 @@ EngineDeck::EngineDeck(
             mixxx::audio::ChannelCount::stereo()
 #endif
     );
+
+    if (primaryDeck) {
+        m_liveTempo = std::make_shared<LiveTempo>();
+#ifdef __PIPEWIRE__
+        m_independentLiveBuffer = std::make_shared<LiveDeckBuffer>();
+#endif
+        const auto liveSource = ControlDoublePrivate::getControl(ConfigKey(getGroup(), "live_source"));
+        ControlDoublePrivate::getControl(ConfigKey(getGroup(), "rate"))
+                ->setBehavior(new DeckRateBehavior<ControlPotmeterBehavior>(liveSource, -1.0, 1.0, true));
+        ControlDoublePrivate::getControl(ConfigKey(getGroup(), "rate_ratio"))
+                ->setBehavior(new DeckRateBehavior<ControlNumericBehavior>(liveSource));
+        for (const auto* key : {"pitch", "pitch_adjust", "reverse", "keylock"}) {
+            if (auto* pControl = ControlObject::getControl(ConfigKey(getGroup(), key))) {
+                pControl->connectValueChangeRequest(this, [this, pControl](double value) {
+                    if (!m_pLiveSource->toBool()) {
+                        pControl->setAndConfirm(value);
+                    }
+                }, Qt::DirectConnection);
+            }
+        }
+    }
 
 #ifdef __STEM__
     if (!primaryDeck) {
@@ -254,8 +304,23 @@ void EngineDeck::process(CSAMPLE* pOut, const std::size_t bufferSize) {
 #endif
     // Feed the incoming audio through if passthrough is active
     const CSAMPLE* sampleBuffer = m_sampleBuffer; // save pointer on stack
-    if (isPassthroughActive() && sampleBuffer) {
-        SampleUtil::copy(pOut, sampleBuffer, bufferSize);
+    if (isPassthroughActive()) {
+#ifdef __PIPEWIRE__
+        if (m_independentLiveCapture.load(std::memory_order_acquire)) {
+            const double rate = m_sampleRate.get();
+            m_independentLiveBuffer->read(pOut, bufferSize / 2,
+                    rate > 0. ? rate : PipewireLiveCapture::kCaptureRate,
+                    PipewireLiveCapture::kCaptureRate);
+        } else
+#endif
+        if (sampleBuffer) {
+            SampleUtil::copy(pOut, sampleBuffer, bufferSize);
+        } else {
+            SampleUtil::clear(pOut, bufferSize);
+        }
+        if (m_liveTempo && m_pLiveSource->toBool()) {
+            m_liveTempo->feed(pOut, bufferSize / 2, m_sampleRate.get());
+        }
         m_bPassthroughWasActive = true;
         m_sampleBuffer = nullptr;
         m_pPregain->setSpeedAndScratching(1, false);
@@ -390,7 +455,36 @@ void EngineDeck::onInputUnconfigured(const AudioInput& input) {
 }
 
 bool EngineDeck::isPassthroughActive() const {
+#ifdef __PIPEWIRE__
+    if (m_independentLiveCapture.load(std::memory_order_acquire)) {
+        return m_bPassthroughIsActive;
+    }
+#endif
     return (m_bPassthroughIsActive && m_sampleBuffer);
+}
+
+#ifdef __PIPEWIRE__
+void EngineDeck::setIndependentLiveCapture(bool active) {
+    m_independentLiveCapture.store(active, std::memory_order_release);
+}
+#endif
+
+void EngineDeck::setLiveSourceActive(bool active) {
+    if (m_liveTempo) {
+        m_liveTempo->reset();
+    }
+    m_pLiveSource->forceSet(active ? 1.0 : 0.0);
+    if (!active) {
+        return;
+    }
+    for (const auto* key : {"rate", "pitch", "pitch_adjust", "reverse"}) {
+        if (auto* pControl = ControlObject::getControl(ConfigKey(getGroup(), key))) {
+            pControl->forceSet(0.0);
+        }
+    }
+    if (auto* pRatio = ControlObject::getControl(ConfigKey(getGroup(), "rate_ratio"))) {
+        pRatio->forceSet(1.0);
+    }
 }
 
 void EngineDeck::slotPassthroughToggle(double v) {
@@ -398,7 +492,11 @@ void EngineDeck::slotPassthroughToggle(double v) {
 }
 
 void EngineDeck::slotPassthroughChangeRequest(double v) {
-    if (v <= 0 || m_pInputConfigured->get() > 0) {
+    bool inputConfigured = m_pInputConfigured->get() > 0;
+#ifdef __PIPEWIRE__
+    inputConfigured = inputConfigured || m_independentLiveCapture.load(std::memory_order_acquire);
+#endif
+    if (v <= 0 || inputConfigured) {
         m_pPassing->setAndConfirm(v);
 
         // Pass confirmed value to slotPassthroughToggle. We cannot use the
