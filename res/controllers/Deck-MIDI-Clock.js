@@ -117,7 +117,17 @@ var DeckMidiClock = {
         }
     },
 
+    manualTempo() {
+        const bpm = engine.getValue("[InternalClock]", "midi_clock_manual_bpm");
+        return this.mode !== 2 && Number.isFinite(bpm) && bpm >= 1 && bpm <= 400 ? bpm : 0;
+    },
+
     followTempo() {
+        const manual = this.manualTempo();
+        if (manual) {
+            engine.setValue("[InternalClock]", "midi_clock_bpm", manual);
+            return;
+        }
         if (this.group === null && this.running) {
             return;
         }
@@ -132,7 +142,24 @@ var DeckMidiClock = {
         engine.setValue("[InternalClock]", "midi_clock_bpm", valid ? bpm + trim : 0);
     },
 
-    snapPhase(group, moveClock) {
+    alignDeckOne(group) {
+        if (!this.running || !this.numberedBeats || this.disabled || this.isLive(group) ||
+                !engine.getValue(group, "track_loaded") || engine.getValue(group, "reverse")) return;
+        const count = engine.getValue("[InternalClock]", "midi_clock_beats");
+        const grid = engine.getValue(group, "beatgrid_position");
+        const position = engine.getValue("[InternalClock]", "midi_clock_position");
+        const anchor = this.manualAnchor >= 0 ? this.manualAnchor : this.autoAnchor;
+        if (!Number.isInteger(count) || count < 1 || count > 127 ||
+                !Number.isFinite(grid) || grid < -1 || !Number.isFinite(anchor) ||
+                !Number.isFinite(position)) return;
+        const visible = engine.getValue(group, "midi_cycle_first");
+        const first = grid - (position - anchor) - this.beatOffset;
+        engine.setValue(group, "deck_one_midi_target",
+                group === this.group && visible >= 1 && visible < count + 1
+                    ? visible : 1 + ((first % count) + count) % count);
+    },
+
+    snapPhase(group, moveClock, alignOne = false) {
         const bpm = engine.getValue("[InternalClock]", "midi_clock_bpm");
         if (!this.barStart || this.disabled || (this.group === null && !this.running) ||
                 !Number.isFinite(bpm) || bpm <= 0 ||
@@ -177,6 +204,15 @@ var DeckMidiClock = {
                 engine.setValue(group, "play", 1);
             }
             return;
+        }
+        if (alignOne) {
+            if (!this.running || !this.numberedBeats || live) return;
+            const count = engine.getValue("[InternalClock]", "midi_clock_beats");
+            const mark = engine.getValue(group, "deck_beat_one");
+            if (!Number.isInteger(count) || count < 1 || count > 127 ||
+                    !Number.isInteger(mark) || mark < -1) return;
+            const offset = Math.floor(grid) - mark;
+            this.setCurrentBeat(1 + ((offset % count) + count) % count);
         }
         const anchor = position - phase + (this.running ? 0 : 1);
         this.manualAnchor = anchor >= 0 ? anchor : -1;
@@ -248,7 +284,7 @@ var DeckMidiClock = {
         this.liveTrim = 0;
         this.lastGridTick = -1;
         this.followTempo();
-        if ((this.group !== null || this.running) && engine.getValue("[InternalClock]", "midi_clock_bpm") > 0) {
+        if (engine.getValue("[InternalClock]", "midi_clock_bpm") > 0) {
             this.onMidiPosition(anchor);
         }
     },
@@ -263,7 +299,7 @@ var DeckMidiClock = {
             }
             return;
         }
-        if (this.group === null && !this.running) {
+        if (this.group === null && !this.running && !(this.manualTempo() && this.manualAnchor >= 0)) {
             return;
         }
         if (this.manualAnchor < 0 && this.autoAnchor === null) {
@@ -328,7 +364,7 @@ var DeckMidiClock = {
         }
         this.clearWaveform();
 
-        if (!this.barStart || this.sourceLive || this.isLive(group) ||
+        if (!this.barStart || (!this.manualTempo() && (this.sourceLive || this.isLive(group))) ||
                 (!this.running && (group === null || this.group === null))) {
             this.reset();
             this.autoAnchor = null;
@@ -362,6 +398,7 @@ var DeckMidiClock = {
                 engine.makeConnection(group, "live_bpm", onSource(() => this.followTempo())),
                 engine.makeConnection(group, "live_beat_phase", onSource((phase) => this.onLiveBeat(phase))),
                 engine.makeConnection(group, "reverse", onSource(() => {
+                    if (this.manualTempo()) return;
                     this.reset();
                     this.followTempo();
                 })),
@@ -405,6 +442,8 @@ var DeckMidiClock = {
                 this.selectSource();
             };
             deck.connections = [
+                engine.makeConnection(group, "snap_one_to_midi", (v) => v > 0 && this.alignDeckOne(group)),
+                engine.makeConnection(group, "snap_midi_to_one", (v) => v > 0 && this.snapPhase(group, true, true)),
                 engine.makeConnection(group, "snap_beat_to_midi", (v) => v > 0 && this.snapPhase(group, false)),
                 engine.makeConnection(group, "snap_midi_to_beat", (v) => v > 0 && this.snapPhase(group, true)),
                 engine.makeConnection(group, "play", update),
@@ -429,6 +468,7 @@ var DeckMidiClock = {
                 engine.makeConnection("[InternalClock]", "midi_clock_beat_prev", (v) => v > 0 && this.shiftBeat(-1)),
                 engine.makeConnection("[InternalClock]", "midi_clock_beat_next", (v) => v > 0 && this.shiftBeat(1)),
                 engine.makeConnection("[InternalClock]", "midi_clock_override", (mode) => this.onMode(mode)),
+                engine.makeConnection("[InternalClock]", "midi_clock_manual_bpm", () => this.followTempo()),
                 engine.makeConnection("[InternalClock]", "midi_clock_anchor", (anchor) => this.onMark(anchor)),
                 engine.makeConnection("[InternalClock]", "midi_clock_position", (position) => this.onMidiPosition(position)),
             ];

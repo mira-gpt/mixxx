@@ -116,7 +116,16 @@ class DeckBeatEditor final : public QObject {
               m_anchor(m_group),
               m_marked(ConfigKey(m_group, "deck_beat_marked")),
               m_add(ConfigKey(m_group, "mark_deck_beat_one")),
-              m_remove(ConfigKey(m_group, "clear_deck_beat_one")) {
+              m_remove(ConfigKey(m_group, "clear_deck_beat_one")),
+              m_snap(ConfigKey(m_group, "snap_one_to_midi")),
+              m_snapMidi(ConfigKey(m_group, "snap_midi_to_one")),
+              m_target(ConfigKey(m_group, "deck_one_midi_target")) {
+        connect(&m_target, &ControlObject::valueChanged, this, [this](double v) {
+            if (v > 0) {
+                m_target.set(0);
+                edit(false, v);
+            }
+        });
         m_marked.setReadOnly();
         connect(deck, &BaseTrackPlayer::newTrackLoaded, this, &DeckBeatEditor::load);
         connect(deck, &BaseTrackPlayer::trackUnloaded, this, [this] { load({}); });
@@ -136,6 +145,7 @@ class DeckBeatEditor final : public QObject {
     void load(TrackPointer track) {
         disconnect(m_gridConnection);
         m_track = track;
+        m_previousGrid.reset();
         m_marks.clear();
         if (track) {
             m_marks = deckbeat::read(track->getLocation()).value_or(deckbeat::Marks{});
@@ -145,10 +155,51 @@ class DeckBeatEditor final : public QObject {
         rebuild();
     }
 
+    void followGridTranslation(const mixxx::BeatsPointer& beats) {
+        const auto previous = m_previousGrid;
+        m_previousGrid = beats;
+        if (!previous || !beats || previous == beats || m_marks.isEmpty() ||
+                previous->getSampleRate() != beats->getSampleRate()) {
+            return;
+        }
+        const auto delta = beats->getLastMarkerPosition() - previous->getLastMarkerPosition();
+        const double rate = beats->getSampleRate().toDouble();
+        if (!delta || rate <= 0) {
+            return;
+        }
+        const auto translated = previous->tryTranslate(delta);
+        if (!translated || **translated != *beats) {
+            return;
+        }
+        deckbeat::Marks shifted;
+        for (auto us : std::as_const(m_marks)) {
+            const auto oldBeat = previous->findClosestBeat(mixxx::audio::FramePos(us * 1e-6 * rate));
+            if (!oldBeat.isValid()) {
+                return;
+            }
+            const auto stamp = qMax<qint64>(0, qRound64((oldBeat.value() + delta) * 1e6 / rate));
+            if (stamp > 86400000000LL || (!shifted.isEmpty() && stamp <= shifted.last())) {
+                return;
+            }
+            shifted.append(stamp);
+        }
+        const auto path = m_track->getLocation();
+        const auto saved = deckbeat::read(path);
+        if (saved && *saved != m_marks) {
+            m_marks = *saved;
+            return;
+        }
+        if (shifted != m_marks && !deckbeat::save(path, shifted)) {
+            qWarning() << "Cannot persist shifted deck beat marks" << path;
+        }
+        m_marks = shifted;
+    }
+
     void rebuild() {
         QList<int> indices;
         bool hasManualMarks = false;
         const auto beats = m_track ? m_track->getBeats() : nullptr;
+        followGridTranslation(beats);
         if (beats && beats->firstBeat().isValid() && beats->getSampleRate().toDouble() > 0) {
             const auto first = beats->iteratorFrom(beats->firstBeat());
             for (auto us : std::as_const(m_marks)) {
@@ -164,9 +215,7 @@ class DeckBeatEditor final : public QObject {
             const auto downbeat = beats->findClosestBeat(
                     cue.isValid() ? cue : mixxx::audio::kStartFramePos);
             if (downbeat.isValid()) {
-                const int index = downbeat < beats->firstBeat()
-                        ? 0
-                        : beats->iteratorFrom(downbeat) - first;
+                const int index = beats->iteratorFrom(downbeat) - first;
                 if (indices.isEmpty() || index < indices.first()) {
                     indices.prepend(index);
                 }
@@ -182,7 +231,7 @@ class DeckBeatEditor final : public QObject {
         m_anchor.forceSet(DeckBeatControl::anchor(m_anchor.indices(), qFloor(grid)));
     }
 
-    void edit(bool remove) {
+    void edit(bool remove, double midiFirst = 0) {
         const auto beats = m_track ? m_track->getBeats() : nullptr;
         const double grid = ControlObject::get(ConfigKey(m_group, "beatgrid_position"));
         if (!beats || !beats->firstBeat().isValid() || beats->getSampleRate().toDouble() <= 0 ||
@@ -190,7 +239,39 @@ class DeckBeatEditor final : public QObject {
             return;
         }
         auto beat = mixxx::audio::kInvalidFramePos;
-        if (!remove && !m_track->isBpmLocked()) {
+        auto replacedBeat = mixxx::audio::kInvalidFramePos;
+        if (midiFirst > 0) {
+            const int length = static_cast<int>(
+                    ControlObject::get(ConfigKey("[InternalClock]", "midi_clock_beats")));
+            const auto indices = m_anchor.indices();
+            if (indices.isEmpty() || length < 1 || length > 127 ||
+                    midiFirst < 1 || midiFirst >= length + 1) {
+                return;
+            }
+            const int replaced = DeckBeatControl::anchor(indices, qFloor(grid));
+            const double phase = midiFirst - 1;
+            int index = qRound(phase) + length * qRound((replaced - phase) / length);
+            auto first = beats->iteratorFrom(beats->firstBeat());
+            const int leftIndex = index + qFloor(phase) - qRound(phase);
+            const auto left = *(first + leftIndex);
+            const auto right = *(first + leftIndex + 1);
+            if (!left.isValid() || !right.isValid()) return;
+            const auto shift = m_track->isBpmLocked() ? 0 :
+                    qRound64((phase - qRound(phase)) * (right - left));
+            beat = *(first + index);
+            if (beat.isValid() && beat.value() + shift < 0) {
+                index += length;
+                beat = *(first + index);
+            }
+            if (!beat.isValid() || beat.value() + shift < 0) return;
+            replacedBeat = *(first + replaced);
+            if (shift) {
+                const auto translated = beats->tryTranslate(shift);
+                if (!translated || !m_track->trySetBeats(*translated)) return;
+                beat = (*translated)->findClosestBeat(beat + shift);
+                replacedBeat = (*translated)->findClosestBeat(replacedBeat + shift);
+            }
+        } else if (!remove && !m_track->isBpmLocked()) {
             const auto* buffer = m_deck->getEngineDeck()->getEngineBuffer();
             if (!buffer || buffer->getLoadedTrack() != m_track) {
                 return;
@@ -230,7 +311,8 @@ class DeckBeatEditor final : public QObject {
             const auto rate = currentBeats->getSampleRate().toDouble();
             marks.removeIf([&](qint64 stamp) {
                 const auto pos = mixxx::audio::FramePos(stamp * 1e-6 * rate);
-                return currentBeats->findClosestBeat(pos) == beat;
+                const auto closest = currentBeats->findClosestBeat(pos);
+                return closest == beat || (replacedBeat.isValid() && closest == replacedBeat);
             });
             marks.insert(std::lower_bound(marks.begin(), marks.end(), us), us);
         }
@@ -247,8 +329,12 @@ class DeckBeatEditor final : public QObject {
     ControlObject m_marked;
     ControlPushButton m_add;
     ControlPushButton m_remove;
+    ControlPushButton m_snap;
+    ControlPushButton m_snapMidi;
+    ControlObject m_target;
     TrackPointer m_track;
     QMetaObject::Connection m_gridConnection;
+    mixxx::BeatsPointer m_previousGrid;
     deckbeat::Marks m_marks;
 };
 

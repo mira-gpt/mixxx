@@ -486,6 +486,10 @@ void Tooltips::addStandardTooltips() {
             << tr("Adjust beatgrid to match another playing deck.");
 
     // Begin AI-generated text.
+    add("snap_one_to_midi")
+            << tr("Align Blue 1 to MIDI 1")
+            << tr("Left-click to move this deck's blue 1 to the red MIDI 1. Locked grids snap to the nearest beat.")
+            << tr("Right-click to align the global red MIDI 1 to this playing deck's blue 1.");
     add("deck_beat_one")
             << tr("Deck Beat One")
             << tr("Left-click to align the beatgrid to the playhead and mark beat 1. If BPM is locked, mark the nearest beat instead. Right-click to remove the nearest saved mark.");

@@ -63,6 +63,7 @@ void QuantizeControl::trackBeatsUpdated(mixxx::BeatsPointer pBeats) {
     const mixxx::audio::FramePos currentPosition = frameInfo().currentPosition;
     lookupBeatPositions(currentPosition);
     updateClosestBeat(currentPosition);
+    updateBeatGridPosition(currentPosition);
 }
 
 void QuantizeControl::setFrameInfo(mixxx::audio::FramePos currentPosition,

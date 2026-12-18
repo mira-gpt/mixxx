@@ -24,6 +24,11 @@ lowest deck number because their start events were not observed.
 
 In LateNight, the MIDI button beside the beatgrid-controls toggle starts in
 **OFF**. Right-click cycles **OFF → MIDI (manual) → AUTO → OFF**.
+Click the BPM readout in OFF or MIDI to enter a fixed tempo (1–400 BPM).
+With empty decks, enter the tempo in OFF, right-click to select MIDI, then
+left-click the global MIDI button to send Start, beat one and Clock.
+The tempo stays fixed when decks join. Enter 0 to follow the deck again.
+AUTO ignores the fixed tempo. The manual value lasts for this session.
 Left-click marks the current moment as beat one without changing the mode.
 In **MIDI** or **AUTO** with an active tempo, the click immediately sends
 marker 1 and Clock. Only a stopped clock sends Start before the marker.

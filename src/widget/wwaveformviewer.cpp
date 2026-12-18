@@ -4,6 +4,7 @@
 #include <QEvent>
 
 #include "control/controlproxy.h"
+#include "mixer/playermanager.h"
 #include "moc_wwaveformviewer.cpp"
 #include "util/dnd.h"
 #include "util/math.h"
@@ -134,6 +135,13 @@ void WWaveformViewer::mouseMoveEvent(QMouseEvent* event) {
                 m_pWaveformWidget->getOrientation() == Qt::Horizontal
                 ? event->pos().x()
                 : event->pos().y();
+        const int anchor = m_pWaveformWidget->getOrientation() == Qt::Horizontal
+                ? m_mouseAnchor.x()
+                : m_mouseAnchor.y();
+        if (eventPosValue != anchor && isPlaying() && !m_pPassthroughEnabled->toBool() &&
+                PlayerManager::isDeckGroup(m_group)) {
+            m_pPlayEnabled->set(0.0);
+        }
         // Adjusts for one-to-one movement.
         double audioSamplePerPixel = m_pWaveformWidget->getAudioSamplePerPixel();
         double targetPosition = -1.0 * eventPosValue * audioSamplePerPixel * 2;

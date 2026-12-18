@@ -531,6 +531,33 @@ TEST_F(EngineBufferE2ETest, CueGotoAndPlayDenon) {
     EXPECT_EQ(cueBefore, ControlObject::get(ConfigKey(m_sGroup1, "cue_point")));
 }
 
+TEST_F(EngineBufferTest, NudgeKeepsPhaseAfterRelease) {
+    const auto previous = RateControl::getTemporaryRateChangeCoarseAmount();
+    RateControl::setTemporaryRateChangeCoarseAmount(4);
+    ControlObject::set(ConfigKey(m_sGroup1, "play"), 1.0);
+    ControlObject::set(ConfigKey(m_sGroup2, "play"), 1.0);
+    ProcessBuffer();
+    const auto offset = [this] {
+        return m_pChannel1->getEngineBuffer()->getExactPlayPos().value() -
+                m_pChannel2->getEngineBuffer()->getExactPlayPos().value();
+    };
+    const auto start = offset();
+    const ConfigKey up(m_sGroup1, "rate_temp_up");
+    ControlObject::set(up, 1);
+    for (int i = 0; i < 8; ++i) {
+        ProcessBuffer();
+    }
+    ControlObject::set(up, 0);
+    ProcessBuffer();
+    const auto ahead = offset();
+    EXPECT_GT(ahead, start);
+    for (int i = 0; i < 16; ++i) {
+        ProcessBuffer();
+    }
+    EXPECT_NEAR(ahead, offset(), 0.01);
+    RateControl::setTemporaryRateChangeCoarseAmount(previous);
+}
+
 TEST_F(EngineBufferTest, RateTempTest) {
     RateControl::setTemporaryRateChangeCoarseAmount(4);
     RateControl::setTemporaryRateChangeFineAmount(2);

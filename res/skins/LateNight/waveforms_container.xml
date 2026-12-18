@@ -105,6 +105,16 @@
           <WidgetGroup>
             <Layout>vertical</Layout>
             <Children>
+              <Label>
+                <ObjectName>MidiClockBpmLabel</ObjectName>
+                <Size>52f,13f</Size>
+                <Alignment>center</Alignment>
+                <Text>BPM</Text>
+              </Label>
+              <MidiClockBpm>
+                <ObjectName>MidiClockBpm</ObjectName>
+                <Size>52f,20f</Size>
+              </MidiClockBpm>
               <WidgetGroup>
                 <Size>52f,52f</Size>
                 <Layout>horizontal</Layout>

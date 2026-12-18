@@ -406,6 +406,25 @@ WOverview QLabel {
 
 /************** Waveforms *****************************************************/
 
+#MidiClockBpmLabel {
+  color: #b7aca0;
+  font-size: 10px;
+}
+
+#MidiClockBpm {
+  padding: 0;
+  margin: 0;
+  border: 1px solid #554d45;
+  background-color: #191919;
+  color: #e5ddd2;
+  font-size: 12px;
+  font-weight: bold;
+}
+
+#MidiClockBpm:hover:enabled {
+  border-color: #ff9800;
+}
+
 #MidiClockBeat {
   color: #e5ddd2;
   font-size: 15px;

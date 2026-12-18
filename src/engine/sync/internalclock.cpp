@@ -55,13 +55,27 @@ InternalClock::InternalClock(const QString& group, SyncableListener* pEngineSync
     m_pSyncLeaderEnabled->addAlias(ConfigKey(m_group, QStringLiteral("sync_master")));
 
     m_pMidiClockBpm.reset(new ControlObject(ConfigKey(m_group, "midi_clock_bpm")));
+    auto* manualBpm = new ControlObject(ConfigKey(m_group, "midi_clock_manual_bpm"));
+    manualBpm->setParent(this);
+    manualBpm->connectValueChangeRequest(
+            manualBpm,
+            [manualBpm](double bpm) {
+                if (bpm == 0.0 || (bpm >= 1.0 && bpm <= 400.0)) {
+                    manualBpm->setAndConfirm(bpm);
+                }
+            },
+            Qt::DirectConnection);
     m_pMidiClockPosition.reset(new ControlObject(ConfigKey(m_group, "midi_clock_position")));
     m_pMidiClockPosition->setReadOnly();
     m_pMidiClockAnchor.reset(new ControlObject(ConfigKey(m_group, "midi_clock_anchor")));
     m_pMidiClockAnchor->setReadOnly();
     m_pMidiClockAnchor->forceSet(-1.0);
-    m_pMidiClockBeats.reset(new ControlObject(ConfigKey(m_group, "midi_clock_beats")));
-    m_pMidiClockBeats->forceSet(16.0);
+    m_pMidiClockBeats.reset(new ControlObject(
+            ConfigKey(m_group, "midi_clock_beats"), true, false, true, 16.0));
+    const double savedBeats = m_pMidiClockBeats->get();
+    m_pMidiClockBeats->forceSet(std::isfinite(savedBeats)
+                    ? std::clamp(std::round(savedBeats), 1.0, 127.0)
+                    : 16.0);
     m_pMidiClockBeats->connectValueChangeRequest(
             this,
             [this](double beats) {

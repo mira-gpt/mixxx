@@ -10,6 +10,7 @@
 #include <QVBoxLayout>
 
 #include "analyzer/analyzerprogress.h"
+#include "control/controlobject.h"
 #include "control/controlproxy.h"
 #include "engine/engine.h"
 #include "mixer/playermanager.h"
@@ -598,6 +599,9 @@ void WOverview::mouseReleaseEvent(QMouseEvent* e) {
         if (m_bLeftClickDragging) {
             unsetCursor();
             if (isPosInAllowedPosDragZone(e->pos())) {
+                if (m_iPickupPos != m_dragStartPos && PlayerManager::isDeckGroup(m_group)) {
+                    ControlObject::set(ConfigKey(m_group, QStringLiteral("play")), 0.0);
+                }
                 m_iPlayPos = m_iPickupPos;
                 double dValue = positionToValue(m_iPickupPos);
                 setControlParameterUp(dValue);
@@ -645,6 +649,7 @@ void WOverview::mousePressEvent(QMouseEvent* e) {
             m_bLeftClickDragging = false;
         } else {
             m_bLeftClickDragging = true;
+            m_dragStartPos = m_iPickupPos;
             m_bTimeRulerActive = true;
             m_timeRulerPos = e->pos();
         }

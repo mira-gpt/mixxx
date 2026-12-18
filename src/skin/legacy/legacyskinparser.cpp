@@ -2,6 +2,8 @@
 
 #include <QDir>
 #include <QGridLayout>
+#include <QInputDialog>
+#include <QPushButton>
 #include <QLabel>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -11,6 +13,7 @@
 #include <memory>
 
 #include "control/controlobject.h"
+#include "control/controlproxy.h"
 #include "control/controlpushbutton.h"
 #include "controllers/controllerlearningeventfilter.h"
 #include "controllers/controllermanager.h"
@@ -586,6 +589,38 @@ QList<QWidget*> LegacySkinParser::parseNode(const QDomElement& node) {
     } else if (nodeName == "Number" || nodeName == "NumberBpm") {
         // NumberBpm is deprecated, and is now the same as a Number
         result = wrapWidget(parseLabelWidget<WNumber>(node));
+    } else if (nodeName == "MidiClockBpm") {
+        auto* button = new QPushButton(m_pParent);
+        setupWidget(node, button);
+        button->setFocusPolicy(Qt::NoFocus);
+        const auto group = QStringLiteral("[InternalClock]");
+        auto* tempo = new ControlProxy(group, QStringLiteral("midi_clock_bpm"), button);
+        auto* manual = new ControlProxy(group, QStringLiteral("midi_clock_manual_bpm"), button);
+        auto* mode = new ControlProxy(group, QStringLiteral("midi_clock_override"), button);
+        const auto refresh = [button, tempo, manual, mode](double) {
+            const bool automatic = mode->get() == 2.0;
+            const double bpm = !automatic && manual->get() > 0 ? manual->get() : tempo->get();
+            button->setText(button->locale().toString(bpm, 'f', 2));
+            button->setEnabled(!automatic);
+        };
+        tempo->connectValueChanged(button, refresh);
+        manual->connectValueChanged(button, refresh);
+        mode->connectValueChanged(button, refresh);
+        refresh(0);
+        QObject::connect(button, &QPushButton::clicked, button, [button, manual, tempo] {
+            auto* dialog = new QInputDialog(button);
+            dialog->setAttribute(Qt::WA_DeleteOnClose);
+            dialog->setWindowTitle(QStringLiteral("MIDI BPM"));
+            dialog->setLabelText(QStringLiteral("BPM (0 = Deck)"));
+            dialog->setInputMode(QInputDialog::DoubleInput);
+            dialog->setDoubleDecimals(2);
+            dialog->setDoubleRange(0.0, 400.0);
+            dialog->setDoubleValue(manual->get() > 0 ? manual->get() : tempo->get());
+            QObject::connect(dialog, &QInputDialog::doubleValueSelected, manual,
+                    [manual](double bpm) { manual->set(bpm < 1.0 ? 0.0 : bpm); });
+            dialog->open();
+        });
+        result = wrapWidget(button);
     } else if (nodeName == "BpmEditor") {
         result = wrapWidget(parseBpmEditor(node));
     } else if (nodeName == "NumberDb") {
