@@ -45,29 +45,46 @@ def notes_from_contour(pitches, confidences, frame_seconds, threshold, minimum):
             {
                 "start_s": round(start * frame_seconds, 4),
                 "end_s": round(end * frame_seconds, 4),
+                "start_us": round(start * frame_seconds * 1_000_000),
+                "end_us": round(end * frame_seconds * 1_000_000),
                 "midi_note": current,
                 "pitch_hz": round(statistics.median(values), 2),
                 "confidence": round(statistics.mean(strengths), 4),
             }
         )
 
-    end = 0
-    for index, (pitch, confidence) in enumerate(
-        zip(pitches, confidences, strict=True)
-    ):
-        end = index + 1
+    labels = []
+    for pitch, confidence in zip(pitches, confidences, strict=True):
         pitch, confidence = float(pitch), float(confidence)
         note = None
         if has_pitch(pitch, confidence, threshold):
             note = round(69 + 12 * math.log2(pitch / 440))
+        labels.append(note)
+
+    max_glitch = int(min(0.020, minimum / 4) / frame_seconds)
+    if max_glitch:
+        index = 1
+        while index < len(labels):
+            previous = labels[index - 1]
+            if previous is not None and labels[index] != previous:
+                for right in range(index + 1, min(index + max_glitch + 1, len(labels))):
+                    if labels[right] == previous:
+                        labels[index:right] = [previous] * (right - index)
+                        index = right
+                        break
+            index += 1
+
+    for index, note in enumerate(labels):
         if note != current:
             finish(index)
             current, start = note, index
             values, strengths = [], []
         if current is not None:
-            values.append(pitch)
-            strengths.append(confidence)
-    finish(end)
+            pitch, confidence = float(pitches[index]), float(confidences[index])
+            if has_pitch(pitch, confidence, threshold) and round(69 + 12 * math.log2(pitch / 440)) == note:
+                values.append(pitch)
+                strengths.append(confidence)
+    finish(len(labels))
     return notes
 
 
@@ -183,7 +200,7 @@ def analyze(
             beats = [float(tick) for tick in ticks if 0 <= tick <= duration]
             source = "estimated-beats-first-beat-assumed-downbeat"
         else:
-            beats = beat_grid
+            beats = [beat for beat in beat_grid if beat <= duration]
             source = "supplied-first-beat-assumed-downbeat"
         validate_beat_grid(beats, duration)
         result["bar_grid"] = {

@@ -1,9 +1,9 @@
 <!-- Begin AI-generated text. -->
 # Deck MIDI Clock (experimental)
 
-This output-only Mixxx mapping takes tempo from the last-started playing deck
-and emits standard MIDI Clock (24 pulses per beat), Start and Stop. It does
-not change deck controls. It does not need PyGDO or JC303.
+This Mixxx mapping takes tempo from the last-started playing deck
+and emits standard MIDI Clock (24 pulses per beat), Start and Stop.
+Only a manual deck snap changes deck tempo and position. It does not need PyGDO or JC303.
 
 1. Copy `Deck-MIDI-Clock.midi.xml` and `Deck-MIDI-Clock.js` from
    `res/controllers/` into your Mixxx user `controllers` directory.
@@ -26,7 +26,8 @@ In LateNight, the MIDI button beside the beatgrid-controls toggle starts in
 **OFF**. Right-click cycles **OFF → MIDI (manual) → AUTO → OFF**.
 Left-click marks the current moment as beat one without changing the mode.
 In **MIDI** or **AUTO** with an active tempo, the click immediately sends
-Start, marker 1 and Clock, even during playback. No Stop is sent first.
+marker 1 and Clock. Only a stopped clock sends Start before the marker.
+Marking a running clock does not send Stop or Start.
 In **OFF**, this saves the mark without sending MIDI; the internal position
 keeps following the deck tempo. Switching to **MIDI** reuses the saved mark
 and starts at the next beat one. **AUTO** uses the deck grid until you mark
@@ -34,12 +35,20 @@ beat one yourself. Entering **OFF** sends Stop if the receiver was running.
 Marks do not change the BPM, track beatgrid or cue points. Use one instance
 of the mapping per Mixxx session.
 
-The per-deck **MIDI** button performs a one-shot phase match in global MIDI
-or AUTO mode. Left-click to move a track by at most half a beat to match a
-running clock. Right-click a playing deck to align the clock to its grid
+Left-click **BEAT** above MIDI to mark the nearest grid beat as local beat
+one for that deck. **BEAT 1** indicates saved marks. Each mark restarts
+the cycle until the next mark. The first mark also sets the earlier phase.
+Right-click to remove the nearest mark. Mixxx stores the timestamps in
+`track.ext.beat1.json` independently of melody analysis. Marking never moves playback or
+the global clock; the next left-click on MIDI uses this local numbering.
+
+The per-deck **MIDI** button performs a one-shot match in global MIDI
+or AUTO mode. Left-click to set deck BPM and jump to the nearest matching
+numbered beat and fraction in the running cycle (normally 1–16). Manual beat
+corrections count too. Right-click a playing deck to align the clock to its grid
 or detected live phase. A waiting clock starts on the next beat. Neither
 action changes the tempo source or saves changes to the track grid.
-Live inputs cannot seek. At different tempos the beats will drift apart again.
+Live inputs cannot seek. Later tempo changes are not followed automatically.
 
 The arrows below the current beat shift its number by one within the cycle.
 The next marker carries the correction; the clock and deck keep running.
@@ -53,8 +62,12 @@ Changing the length takes effect on the next beat without sending another
 Start. A receiver that does not understand the packet can ignore it and use
 standard MIDI Clock as before.
 
-With no playing deck, the clock stops. The numbered clock tolerates up to
-three skipped pulses without sending Stop or a burst of late pulses.
+Once a song starts the global MIDI clock, stopping the last deck leaves
+Clock and numbered beats running at the last valid BPM. Starting another
+deck updates tempo without restarting the cycle. Select **OFF** to stop
+transmission. Removing a live input still stops its clock.
+The numbered clock tolerates advances of up to twelve pulses per update
+without sending Stop or a burst of late pulses.
 Larger jumps or backwards movement re-arm it at the next eligible boundary.
 On unmodified Mixxx,
 disable **Use global MIDI clock** to use the deck-based, next-beat mode;
@@ -67,7 +80,7 @@ setup before using it live.
 
 Run the mock transport and pulse tests with `node tools/test_deck_midi_clock.js`.
 For an integration check, watch the routed MIDI output: one Start, 24 Clock
-messages per beat at steady speed, then one Stop on pause. Verify the receiving
+messages per beat even on pause, then one Stop on **OFF**. Verify the receiving
 sequencer and audible alignment separately.
 
 Bench check on Linux: three simulated beats from the JavaScript mapping,

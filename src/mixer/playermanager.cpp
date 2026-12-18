@@ -1,12 +1,25 @@
 #include "mixer/playermanager.h"
 
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMutexLocker>
+#include <QProcess>
 #include <QRegularExpression>
 
 #include "audio/types.h"
 #include "control/controlobject.h"
+#include "control/controlproxy.h"
+#include "control/controlpushbutton.h"
+#include "engine/controls/deckbeatcontrol.h"
+#include "engine/controls/deckbeatfile.h"
 #include "effects/effectsmanager.h"
 #include "engine/channels/enginedeck.h"
+#include "engine/enginebuffer.h"
 #include "engine/enginemixer.h"
 #include "library/library.h"
 #include "library/trackcollectionmanager.h"
@@ -20,6 +33,7 @@
 #include "preferences/dialog/dlgprefdeck.h"
 #include "soundio/soundmanager.h"
 #include "track/track.h"
+#include "track/beats.h"
 #include "util/assert.h"
 #include "util/defs.h"
 #include "util/logger.h"
@@ -93,6 +107,259 @@ inline QString getDefaultSamplerPath(UserSettingsPointer pConfig) {
 
 } // anonymous namespace
 
+class DeckBeatEditor final : public QObject {
+  public:
+    explicit DeckBeatEditor(Deck* deck)
+            : QObject(deck),
+              m_deck(deck),
+              m_group(deck->getGroup()),
+              m_anchor(m_group),
+              m_marked(ConfigKey(m_group, "deck_beat_marked")),
+              m_add(ConfigKey(m_group, "mark_deck_beat_one")),
+              m_remove(ConfigKey(m_group, "clear_deck_beat_one")) {
+        m_marked.setReadOnly();
+        connect(deck, &BaseTrackPlayer::newTrackLoaded, this, &DeckBeatEditor::load);
+        connect(deck, &BaseTrackPlayer::trackUnloaded, this, [this] { load({}); });
+        connect(&m_add, &ControlObject::valueChanged, this, [this](double v) {
+            if (v > 0) edit(false);
+        });
+        connect(&m_remove, &ControlObject::valueChanged, this, [this](double v) {
+            if (v > 0) edit(true);
+        });
+        auto* previous = new ControlProxy(m_group, QStringLiteral("beat_prev"), this);
+        previous->connectValueChanged(this, [this](double) { updateAnchor(); });
+        auto* loadCue = new ControlProxy(m_group, QStringLiteral("load_cue_position"), this);
+        loadCue->connectValueChanged(this, [this](double) { rebuild(); });
+    }
+
+  private:
+    void load(TrackPointer track) {
+        disconnect(m_gridConnection);
+        m_track = track;
+        m_marks.clear();
+        if (track) {
+            m_marks = deckbeat::read(track->getLocation()).value_or(deckbeat::Marks{});
+            m_gridConnection = connect(track.get(), &Track::beatsUpdated,
+                    this, &DeckBeatEditor::rebuild);
+        }
+        rebuild();
+    }
+
+    void rebuild() {
+        QList<int> indices;
+        bool hasManualMarks = false;
+        const auto beats = m_track ? m_track->getBeats() : nullptr;
+        if (beats && beats->firstBeat().isValid() && beats->getSampleRate().toDouble() > 0) {
+            const auto first = beats->iteratorFrom(beats->firstBeat());
+            for (auto us : std::as_const(m_marks)) {
+                const auto pos = mixxx::audio::FramePos(us * 1e-6 * beats->getSampleRate().toDouble());
+                const auto closest = beats->findClosestBeat(pos);
+                if (closest.isValid()) {
+                    indices.append(beats->iteratorFrom(closest) - first);
+                }
+            }
+            hasManualMarks = !indices.isEmpty();
+            const auto cue = mixxx::audio::FramePos::fromEngineSamplePosMaybeInvalid(
+                    ControlObject::get(ConfigKey(m_group, "load_cue_position")));
+            const auto downbeat = beats->findClosestBeat(
+                    cue.isValid() ? cue : mixxx::audio::kStartFramePos);
+            if (downbeat.isValid()) {
+                const int index = downbeat < beats->firstBeat()
+                        ? 0
+                        : beats->iteratorFrom(downbeat) - first;
+                if (indices.isEmpty() || index < indices.first()) {
+                    indices.prepend(index);
+                }
+            }
+        }
+        m_anchor.setIndices(indices);
+        m_marked.forceSet(hasManualMarks ? 1 : 0);
+        updateAnchor();
+    }
+
+    void updateAnchor() {
+        const auto grid = ControlObject::get(ConfigKey(m_group, "beatgrid_position"));
+        m_anchor.forceSet(DeckBeatControl::anchor(m_anchor.indices(), qFloor(grid)));
+    }
+
+    void edit(bool remove) {
+        const auto beats = m_track ? m_track->getBeats() : nullptr;
+        const double grid = ControlObject::get(ConfigKey(m_group, "beatgrid_position"));
+        if (!beats || !beats->firstBeat().isValid() || beats->getSampleRate().toDouble() <= 0 ||
+                !std::isfinite(grid) || grid < -1) {
+            return;
+        }
+        auto beat = mixxx::audio::kInvalidFramePos;
+        if (!remove && !m_track->isBpmLocked()) {
+            const auto* buffer = m_deck->getEngineDeck()->getEngineBuffer();
+            if (!buffer || buffer->getLoadedTrack() != m_track) {
+                return;
+            }
+            const auto position = buffer->getExactPlayPos().toLowerFrameBoundary();
+            if (!position.isValid() || position.value() < 0) {
+                return;
+            }
+            beat = beats->findClosestBeat(position);
+            if (!beat.isValid()) {
+                return;
+            }
+            if (beat != position) {
+                const auto translated = beats->tryTranslate(position - beat);
+                if (!translated || !m_track->trySetBeats(*translated)) {
+                    return;
+                }
+                beat = (*translated)->findClosestBeat(position);
+            }
+        } else {
+            beat = *(beats->iteratorFrom(beats->firstBeat()) + qRound(grid));
+        }
+        if (!beat.isValid() || beat.value() < 0) {
+            return;
+        }
+        const auto path = m_track->getLocation();
+        auto marks = deckbeat::read(path).value_or(m_marks);
+        const auto us = qRound64(beat.value() * 1e6 / beats->getSampleRate().toDouble());
+        if (remove) {
+            if (marks.isEmpty()) return;
+            const auto nearest = std::min_element(marks.begin(), marks.end(), [us](auto a, auto b) {
+                return std::abs(a - us) < std::abs(b - us);
+            });
+            marks.erase(nearest);
+        } else {
+            const auto currentBeats = m_track->getBeats();
+            const auto rate = currentBeats->getSampleRate().toDouble();
+            marks.removeIf([&](qint64 stamp) {
+                const auto pos = mixxx::audio::FramePos(stamp * 1e-6 * rate);
+                return currentBeats->findClosestBeat(pos) == beat;
+            });
+            marks.insert(std::lower_bound(marks.begin(), marks.end(), us), us);
+        }
+        if (!deckbeat::save(path, marks)) {
+            qWarning() << "Cannot persist deck beat marks" << path;
+        }
+        m_marks = marks;
+        rebuild();
+    }
+
+    Deck* const m_deck;
+    QString m_group;
+    DeckBeatControl m_anchor;
+    ControlObject m_marked;
+    ControlPushButton m_add;
+    ControlPushButton m_remove;
+    TrackPointer m_track;
+    QMetaObject::Connection m_gridConnection;
+    deckbeat::Marks m_marks;
+};
+
+class DeckMelodyQueue final : public QObject {
+  public:
+    explicit DeckMelodyQueue(QObject* parent)
+            : QObject(parent) {
+        const auto dir = QCoreApplication::applicationDirPath();
+        m_worker.setProgram(dir + QStringLiteral("/melody-venv/bin/python"));
+        m_script = dir + QStringLiteral("/../tools/cache_melody.py");
+        m_worker.setProcessChannelMode(QProcess::ForwardedChannels);
+        connect(&m_worker, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+            if (code || status != QProcess::NormalExit) {
+                qWarning() << "Deck melody analysis failed" << code;
+            }
+            next();
+        });
+        connect(&m_worker, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) {
+                qWarning() << "Deck melody worker unavailable" << m_worker.errorString();
+                next();
+            }
+        });
+    }
+
+    ~DeckMelodyQueue() override {
+        disconnect(&m_worker, nullptr, this, nullptr);
+    }
+
+    void clear(const QString& path) {
+        if (!QDir::isAbsolutePath(path)) {
+            return;
+        }
+        m_pending.remove(path);
+        if (m_active == path) {
+            m_clearActive = true;
+        }
+        removeCache(path);
+    }
+
+    void enqueue(const TrackPointer& track) {
+        if (!track || !QFileInfo::exists(m_worker.program()) || !QFileInfo::exists(m_script)) {
+            return;
+        }
+        const auto path = track->getLocation();
+        if (!QDir::isAbsolutePath(path) || (m_active == path && !m_clearActive)) {
+            return;
+        }
+        m_pending.insert(path, track);
+        if (m_active.isEmpty()) {
+            next();
+        }
+    }
+
+  private:
+    static void removeCache(const QString& path) {
+        QFile file(path + QStringLiteral(".mixxx.json"));
+        const QFileInfo info(file);
+        constexpr qint64 maxBytes = 16 * 1024 * 1024;
+        if (!info.isFile() || info.isSymLink() || info.size() > maxBytes) {
+            return;
+        }
+        if (!file.open(QIODevice::ReadOnly)) {
+            qWarning() << "Cannot read deck melody cache" << file.errorString();
+            return;
+        }
+        const auto data = QJsonDocument::fromJson(file.read(maxBytes + 1)).object();
+        if (data.value(QStringLiteral("version")).toInt() != 1 ||
+                !data.value(QStringLiteral("deck_melody_cache")).isObject()) {
+            return;
+        }
+        if (!file.remove()) {
+            qWarning() << "Cannot clear deck melody cache" << file.errorString();
+        }
+    }
+
+    void next() {
+        if (m_clearActive) {
+            removeCache(m_active);
+            m_clearActive = false;
+        }
+        m_active.clear();
+        if (m_pending.isEmpty()) {
+            return;
+        }
+        m_active = m_pending.firstKey();
+        const auto track = m_pending.take(m_active);
+        QJsonArray grid;
+        const auto beats = track->getBeats();
+        if (beats && beats->firstBeat().isValid() && beats->getSampleRate().toDouble() > 0) {
+            const auto rate = beats->getSampleRate().toDouble();
+            const auto duration = track->getDuration();
+            auto it = beats->iteratorFrom(beats->firstBeat());
+            while (grid.size() < 50000 && (*it).isValid() && (*it).value() < duration * rate) {
+                grid.append(qRound64((*it).value() * 1e6 / rate));
+                ++it;
+            }
+        }
+        m_worker.setArguments({QStringLiteral("-I"), QStringLiteral("-B"), m_script, m_active});
+        m_worker.start();
+        m_worker.write(QJsonDocument(grid).toJson(QJsonDocument::Compact));
+        m_worker.closeWriteChannel();
+    }
+
+    QProcess m_worker;
+    bool m_clearActive = false;
+    QString m_script;
+    QString m_active;
+    QMap<QString, TrackPointer> m_pending;
+};
+
 bool PlayerManager::queueDjSeek(const djtransport::Seek& seek) {
     return m_pEngine->queueDjSeek(seek);
 }
@@ -123,7 +390,8 @@ PlayerManager::PlayerManager(UserSettingsPointer pConfig,
                   ConfigKey(kAppGroup, QStringLiteral("num_microphones")), true, true)),
           m_pCONumAuxiliaries(std::make_unique<ControlObject>(
                   ConfigKey(kAppGroup, QStringLiteral("num_auxiliaries")), true, true)),
-          m_pTrackAnalysisScheduler(TrackAnalysisScheduler::NullPointer()) {
+          m_pTrackAnalysisScheduler(TrackAnalysisScheduler::NullPointer()),
+          m_pMelodyQueue(new DeckMelodyQueue(this)) {
     m_pCONumDecks->addAlias(ConfigKey(kLegacyGroup, QStringLiteral("num_decks")));
     m_pCONumDecks->connectValueChangeRequest(this,
             &PlayerManager::slotChangeNumDecks, Qt::DirectConnection);
@@ -168,6 +436,7 @@ void PlayerManager::bindToLibrary(Library* pLibrary) {
     m_pLibrary = pLibrary;
     const auto locker = QMutexLocker(&m_mutex);
     connect(pLibrary, &Library::loadTrackToPlayer, this, &PlayerManager::slotLoadTrackToPlayer);
+    connect(pLibrary, &Library::clearDeckMelody, m_pMelodyQueue, &DeckMelodyQueue::clear);
     connect(pLibrary,
             &Library::loadTrack,
             this,
@@ -352,6 +621,9 @@ void PlayerManager::addDeckInner() {
             m_pEffectsManager,
             deckIndex % 2 == 1 ? EngineChannel::RIGHT : EngineChannel::LEFT,
             handleGroup);
+    new DeckBeatEditor(pDeck);
+    connect(pDeck, &BaseTrackPlayer::newTrackLoaded,
+            m_pMelodyQueue, &DeckMelodyQueue::enqueue, Qt::QueuedConnection);
     connect(pDeck->getEngineDeck(),
             &EngineDeck::noPassthroughInputConfigured,
             this,

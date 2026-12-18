@@ -33,9 +33,7 @@ class MixxxLibraryFeature final : public LibraryFeature {
     TreeItemModel* sidebarModel() const override;
     void bindLibraryWidget(WLibrary* pLibrary,
                     KeyboardEventFilter* pKeyboard) override;
-#ifdef __ENGINEPRIME__
     void bindSidebarWidget(WLibrarySidebar* pSidebarWidget) override;
-#endif
 
     bool hasTrackTable() override {
         return true;
@@ -51,9 +49,7 @@ class MixxxLibraryFeature final : public LibraryFeature {
     void activate() override;
     void activateChild(const QModelIndex& index) override;
     void slotUpdateTrackCount();
-#ifdef __ENGINEPRIME__
     void onRightClick(const QPoint& globalPos) override;
-#endif
     void refreshLibraryModels();
 
 #ifdef __ENGINEPRIME__
@@ -79,7 +75,7 @@ class MixxxLibraryFeature final : public LibraryFeature {
 
 #ifdef __ENGINEPRIME__
     parented_ptr<QAction> m_pExportLibraryAction;
+#endif
 
     QPointer<WLibrarySidebar> m_pSidebarWidget;
-#endif
 };

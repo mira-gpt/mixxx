@@ -12,6 +12,7 @@
 #include "analyzer/analyzersilence.h"
 #include "analyzer/analyzertrack.h"
 #include "control/controlobject.h"
+#include "engine/controls/deckbeatfile.h"
 #include "library/coverartutils.h"
 #include "library/dao/trackschema.h"
 #include "library/dlgtagfetcher.h"
@@ -21,6 +22,7 @@
 #include "library/externaltrackcollection.h"
 #include "library/library.h"
 #include "library/trackcollection.h"
+#include "library/trackcollectioniterator.h"
 #include "library/trackcollectionmanager.h"
 #include "library/trackmodel.h"
 #include "library/trackmodeliterator.h"
@@ -436,6 +438,11 @@ void WTrackMenu::createActions() {
         m_pClearBeatsAction = make_parented<QAction>(tr("BPM and Beatgrid"), m_pClearMetadataMenu);
         connect(m_pClearBeatsAction, &QAction::triggered, this, &WTrackMenu::slotClearBeats);
 
+        // Begin AI-generated text.
+        m_pClearMelodyAction = make_parented<QAction>(tr("Melody"), m_pClearMetadataMenu);
+        // End AI-generated text.
+        connect(m_pClearMelodyAction, &QAction::triggered, this, &WTrackMenu::slotClearMelody);
+
         m_pClearPlayCountAction = make_parented<QAction>(tr("Play Count"), m_pClearMetadataMenu);
         connect(m_pClearPlayCountAction, &QAction::triggered, this, &WTrackMenu::slotClearPlayCount);
 
@@ -732,6 +739,7 @@ void WTrackMenu::setupActions() {
 
     if (featureIsEnabled(Feature::Reset)) {
         m_pClearMetadataMenu->addAction(m_pClearBeatsAction);
+        m_pClearMetadataMenu->addAction(m_pClearMelodyAction);
         m_pClearMetadataMenu->addAction(m_pClearPlayCountAction);
         m_pClearMetadataMenu->addAction(m_pClearRatingAction);
         m_pClearMetadataMenu->addAction(m_pClearCommentAction);
@@ -2372,10 +2380,25 @@ void WTrackMenu::slotClearWaveform() {
 
 namespace {
 
+class ClearMelodyOperation final : public mixxx::TrackPointerOperation {
+  public:
+    explicit ClearMelodyOperation(Library* library)
+            : m_library(library) {
+    }
+
+  private:
+    void doApply(const TrackPointer& track) const override {
+        emit m_library->clearDeckMelody(track->getLocation());
+    }
+
+    Library* const m_library;
+};
+
 class ClearAllPerformanceMetadataTrackPointerOperation : public mixxx::TrackPointerOperation {
   public:
-    explicit ClearAllPerformanceMetadataTrackPointerOperation(AnalysisDao& analysisDao)
-            : m_removeMainCue(mixxx::CueType::MainCue),
+    ClearAllPerformanceMetadataTrackPointerOperation(AnalysisDao& analysisDao, Library* library)
+            : m_clearMelody(library),
+              m_removeMainCue(mixxx::CueType::MainCue),
               m_removeIntroCue(mixxx::CueType::Intro),
               m_removeOutroCue(mixxx::CueType::Outro),
               m_removeHotCues(mixxx::CueType::HotCue),
@@ -2387,6 +2410,7 @@ class ClearAllPerformanceMetadataTrackPointerOperation : public mixxx::TrackPoin
     void doApply(
             const TrackPointer& pTrack) const override {
         m_resetBeats.apply(pTrack);
+        m_clearMelody.apply(pTrack);
         m_resetPlayCounter.apply(pTrack);
         m_removeMainCue.apply(pTrack);
         m_removeHotCues.apply(pTrack);
@@ -2399,6 +2423,7 @@ class ClearAllPerformanceMetadataTrackPointerOperation : public mixxx::TrackPoin
         m_removeOutroCue.apply(pTrack);
     }
 
+    const ClearMelodyOperation m_clearMelody;
     const ResetBeatsTrackPointerOperation m_resetBeats;
     const ResetPlayCounterTrackPointerOperation m_resetPlayCounter;
     const RemoveCuesOfTypeTrackPointerOperation m_removeMainCue;
@@ -2412,7 +2437,86 @@ class ClearAllPerformanceMetadataTrackPointerOperation : public mixxx::TrackPoin
     const ResetRatingTrackPointerOperation m_resetRating;
 };
 
+class FullLibraryReset final : public mixxx::TrackPointerOperation {
+  public:
+    explicit FullLibraryReset(Library* library)
+            : m_clear(library->trackCollectionManager()->internalCollection()->getAnalysisDAO(),
+                      library) {
+    }
+
+    mutable int skipped = 0;
+    mutable int filesRemaining = 0;
+
+  private:
+    void doApply(const TrackPointer& track) const override {
+        if (track->isMarkedForMetadataExport() || PlayerInfo::instance().isTrackLoaded(track)) {
+            ++skipped;
+            return;
+        }
+        track->setBpmLocked(false);
+        m_clear.apply(track);
+        track->removeCuesOfType(mixxx::CueType::Beat);
+        track->removeCuesOfType(mixxx::CueType::Jump);
+        track->setColor({});
+        const auto path = track->getLocation();
+        if (QDir::isAbsolutePath(path)) {
+            if (!deckbeat::save(path, {})) {
+                ++filesRemaining;
+            }
+            if (QFileInfo::exists(path + QStringLiteral(".mixxx.json"))) {
+                ++filesRemaining;
+            }
+        }
+    }
+
+    const ClearAllPerformanceMetadataTrackPointerOperation m_clear;
+};
+
 } // anonymous namespace
+
+// Begin AI-generated text.
+void WTrackMenu::resetEntireLibrary(QWidget* parent, Library* library, const TrackIdList& ids) {
+    const auto title = tr("Reset Entire Track Library");
+    const auto loaded = PlayerInfo::instance().getLoadedTracks();
+    for (const auto& track : loaded) {
+        if (track && track->getId().isValid()) {
+            QMessageBox::warning(parent, title, tr("Eject library tracks from all players first."));
+            return;
+        }
+    }
+    const auto answer = QInputDialog::getText(parent, title,
+            tr("Reset %n library track(s), including hidden and missing tracks?\n"
+               "This clears beatgrids, BPM locks, cues, loops, keys, replay gain, waveforms, "
+               "ratings, play counts, colors, generated melodies and manual beat-1 files.\n"
+               "Audio files, tags, playlists and crates are kept. Stop analysis first.\n"
+               "There is no undo. Cancelling midway leaves processed tracks reset.\n"
+               "Type RESET to continue.", "", ids.size()));
+    if (answer != QStringLiteral("RESET")) {
+        return;
+    }
+    auto* manager = library->trackCollectionManager();
+    mixxx::TrackByIdCollectionIterator tracks(manager, ids);
+    const FullLibraryReset reset(library);
+    mixxx::ModalTrackBatchOperationProcessor batch(&reset,
+            mixxx::ModalTrackBatchOperationProcessor::Mode::ApplyAndSave);
+    const int count = batch.processTracks(
+            tr("Resetting %n library track(s)", "", ids.size()), manager, &tracks);
+    QMessageBox::information(parent, title,
+            tr("Tracks processed: %1 of %2. Skipped or not reached: %3. "
+               "Protected or undeleted sidecar files: %4.")
+                    .arg(count - reset.skipped)
+                    .arg(ids.size())
+                    .arg(ids.size() - count + reset.skipped)
+                    .arg(reset.filesRemaining));
+}
+// End AI-generated text.
+
+void WTrackMenu::slotClearMelody() {
+    const ClearMelodyOperation operation(m_pLibrary);
+    // Begin AI-generated text.
+    applyTrackPointerOperation(tr("Clearing melody of %n track(s)", "", getTrackCount()), &operation);
+    // End AI-generated text.
+}
 
 void WTrackMenu::slotClearAllMetadata() {
     const auto progressLabelText =
@@ -2420,7 +2524,7 @@ void WTrackMenu::slotClearAllMetadata() {
     AnalysisDao& analysisDao =
             m_pLibrary->trackCollectionManager()->internalCollection()->getAnalysisDAO();
     const auto trackOperator =
-            ClearAllPerformanceMetadataTrackPointerOperation(analysisDao);
+            ClearAllPerformanceMetadataTrackPointerOperation(analysisDao, m_pLibrary);
     applyTrackPointerOperation(
             progressLabelText,
             &trackOperator);

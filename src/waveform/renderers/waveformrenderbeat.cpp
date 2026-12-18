@@ -89,6 +89,8 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
     const float rendererHeight = m_pWaveformRenderer->getHeight();
 
     int beatCount = 0;
+    DeckBeatCycle cycle(m_pWaveformRenderer->getGroup(), *trackBeats, it);
+    QVarLengthArray<QLineF, 16> localFirst;
 
     for (; it != trackBeats->cend() && *it <= endPosition; ++it) {
         double beatPosition = it->toEngineSamplePos();
@@ -103,14 +105,23 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
         }
 
         if (orientation == Qt::Horizontal) {
-            m_beats[beatCount++].setLine(xBeatPoint, 0.0f, xBeatPoint, rendererHeight);
+            m_beats[beatCount].setLine(xBeatPoint, 0.0f, xBeatPoint, rendererHeight);
         } else {
-            m_beats[beatCount++].setLine(0.0f, xBeatPoint, rendererWidth, xBeatPoint);
+            m_beats[beatCount].setLine(0.0f, xBeatPoint, rendererWidth, xBeatPoint);
+        }
+        if (cycle.nextIsFirst()) {
+            localFirst.append(m_beats[beatCount]);
+        } else {
+            ++beatCount;
         }
     }
 
     // Make sure to use constData to prevent detaches!
     painter->drawLines(m_beats.constData(), beatCount);
+    QPen deckPen(QColor(20, 60, 170, m_beatColor.alpha()));
+    deckPen.setWidthF(3 * beatPen.widthF());
+    painter->setPen(deckPen);
+    painter->drawLines(localFirst.constData(), localFirst.size());
     QPen firstPen(QColor(255, 45, 55, m_beatColor.alpha()));
     firstPen.setWidthF(3 * beatPen.widthF());
     QPen midiPen(QColor(26, 217, 255, m_beatColor.alpha()));

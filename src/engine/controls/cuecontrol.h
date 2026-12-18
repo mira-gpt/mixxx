@@ -327,6 +327,7 @@ class CueControl : public EngineControl {
 
     ControlObject* m_pTrackSamples;
     std::unique_ptr<ControlObject> m_pCuePoint;
+    std::unique_ptr<ControlObject> m_pLoadCuePosition;
     std::unique_ptr<ControlObject> m_pCueMode;
     std::unique_ptr<ControlPushButton> m_pCueSet;
     std::unique_ptr<ControlPushButton> m_pCueClear;

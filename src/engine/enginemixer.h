@@ -143,7 +143,10 @@ class EngineMixer : public QObject, public AudioSource {
     };
     class PflGainCalculator final : public GainCalculator {
       public:
-        CSAMPLE_GAIN getGain([[maybe_unused]] ChannelInfo* pChannelInfo) const override {
+        CSAMPLE_GAIN getGain(ChannelInfo* pChannelInfo) const override {
+            if (pChannelInfo->m_pChannel->isPrimaryDeck()) {
+                return m_dGain * static_cast<CSAMPLE_GAIN>(pChannelInfo->m_pVolumeControl->get());
+            }
             return m_dGain;
         }
         inline void setGain(CSAMPLE_GAIN dGain) {

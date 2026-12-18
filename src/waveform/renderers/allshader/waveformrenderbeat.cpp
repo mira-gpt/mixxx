@@ -155,10 +155,12 @@ bool WaveformRenderBeat::preprocessInner() {
             vertexUpdater.addRectangle({x1, bottom * (1.f - fraction)}, {x2, bottom}, color);
         }
     };
-    for (auto it = trackBeats->iteratorFrom(startPosition);
-            it != trackBeats->cend() && *it <= endPosition;
-            ++it) {
-        drawLine(it->toEngineSamplePos(), 1.f, 1.f, normalColor);
+    const QVector4D deckColor{20.f / 255.f, 60.f / 255.f, 170.f / 255.f, m_color.alphaF()};
+    auto it = trackBeats->iteratorFrom(startPosition);
+    DeckBeatCycle cycle(m_pWaveformRenderer->getGroup(), *trackBeats, it);
+    for (; it != trackBeats->cend() && *it <= endPosition; ++it) {
+        const bool first = cycle.nextIsFirst();
+        drawLine(it->toEngineSamplePos(), first ? 3.f : 1.f, 1.f, first ? deckColor : normalColor);
     }
     for (const auto& line : midi) {
         drawLine(line.sample, line.first ? 3.f : 2.f,

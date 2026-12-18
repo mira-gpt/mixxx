@@ -6,6 +6,9 @@ import tempfile
 import unittest
 import wave
 from pathlib import Path
+from unittest.mock import patch
+
+from cache_melody import cache_track
 
 from melody_analysis import (
     SAMPLE_RATE,
@@ -18,6 +21,14 @@ from melody_analysis import (
 
 
 class MelodyAnalysisTest(unittest.TestCase):
+    def test_brief_pitch_glitch_does_not_erase_a_note(self):
+        pitches = [440] * 5 + [880, 0] + [440] * 5 + [0] * 4 + [440] * 10 + [494] * 10
+        notes = notes_from_contour(pitches, [0.8] * len(pitches), .01, .2, .08)
+        self.assertEqual([n["midi_note"] for n in notes], [69, 69, 71])
+        self.assertEqual([n["start_us"] for n in notes], [0, 160000, 260000])
+        self.assertEqual(notes[0]["end_us"], 120000)
+        self.assertEqual(notes[0]["pitch_hz"], 440)
+
     def test_confidence_and_unvoiced_frames_keep_repeated_notes_apart(self):
         notes = notes_from_contour(
             [440, 441, 440, 0, 440, 440, 660],
@@ -29,6 +40,30 @@ class MelodyAnalysisTest(unittest.TestCase):
         self.assertEqual([note["midi_note"] for note in notes], [69, 69])
         self.assertEqual([note["start_s"] for note in notes], [0, 0.2])
         self.assertEqual([note["end_s"] for note in notes], [0.1, 0.3])
+        self.assertEqual([note["start_us"] for note in notes], [0, 200000])
+        self.assertEqual([note["end_us"] for note in notes], [100000, 300000])
+
+    def test_deck_cache(self):
+        with tempfile.TemporaryDirectory() as folder, patch("cache_melody.analyze") as scan:
+            track = Path(folder) / "remix 'A'.mp3"
+            track.write_bytes(b"one")
+            target = Path(str(track) + ".mixxx.json")
+            scan.return_value = {"version": 1, "notes": []}
+            grid = [0, 500000, 1000000, 1500000, 2000000]
+            self.assertEqual(cache_track(track, grid), "created")
+            self.assertEqual(scan.call_args.kwargs["beat_grid"], [0, .5, 1, 1.5, 2])
+            self.assertEqual(cache_track(track, grid), "cached")
+            scan.assert_called_once()
+            self.assertEqual(cache_track(track, []), "created")
+            track.write_bytes(b"updated")
+            previous = target.read_bytes()
+            scan.side_effect = RuntimeError("decoder failed")
+            with self.assertRaises(RuntimeError):
+                cache_track(track, [])
+            self.assertEqual(target.read_bytes(), previous)
+            target.write_bytes(b'{"version":1,"notes":[]}')
+            self.assertEqual(cache_track(track, grid), "external")
+            self.assertEqual(target.read_bytes(), b'{"version":1,"notes":[]}')
 
     def test_empty_contour_is_valid(self):
         self.assertEqual(notes_from_contour([], [], 0.05, 0.2, 0.08), [])

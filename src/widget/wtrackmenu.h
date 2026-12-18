@@ -39,6 +39,7 @@ class WStarRatingAction;
 class WTrackMenu : public QMenu {
     Q_OBJECT
   public:
+    static void resetEntireLibrary(QWidget* parent, Library* library, const TrackIdList& ids);
     enum Feature {
         AutoDJ = 1 << 0,
         // The loadTrackToPlayer signal emitted from this class must be handled to make LoadTo work.
@@ -144,6 +145,7 @@ class WTrackMenu : public QMenu {
 
     // Reset
     void slotClearBeats();
+    void slotClearMelody();
     void slotClearPlayCount();
     void slotClearRating();
     void slotClearComment();
@@ -361,6 +363,7 @@ class WTrackMenu : public QMenu {
 
     // Clear track metadata actions
     parented_ptr<QAction> m_pClearBeatsAction;
+    parented_ptr<QAction> m_pClearMelodyAction;
     parented_ptr<QAction> m_pClearPlayCountAction;
     parented_ptr<QAction> m_pClearRatingAction;
     parented_ptr<QAction> m_pClearMainCueAction;

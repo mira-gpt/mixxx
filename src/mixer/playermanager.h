@@ -23,6 +23,7 @@ class EffectsManager;
 class EngineMixer;
 class Library;
 class Microphone;
+class DeckMelodyQueue;
 class PreviewDeck;
 class Sampler;
 class SamplerBank;
@@ -302,6 +303,7 @@ class PlayerManager : public PlayerManagerInterface {
     parented_ptr<ControlProxy> m_pAutoDjEnabled;
 
     TrackAnalysisScheduler::Pointer m_pTrackAnalysisScheduler;
+    DeckMelodyQueue* m_pMelodyQueue;
 
     TrackId m_secondLastEjectedTrackId;
     TrackId m_lastEjectedTrackId;

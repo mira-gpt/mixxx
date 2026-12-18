@@ -47,6 +47,7 @@ void QuantizeControl::trackLoaded(TrackPointer pNewTrack) {
         // If there is a cue point, the value will be updated.
         lookupBeatPositions(mixxx::audio::kStartFramePos);
         updateClosestBeat(mixxx::audio::kStartFramePos);
+        updateBeatGridPosition(mixxx::audio::kStartFramePos);
     } else {
         m_pBeats.reset();
         m_pCOPrevBeat->set(mixxx::audio::kInvalidFramePos.toEngineSamplePosMaybeInvalid());

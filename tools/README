@@ -30,18 +30,29 @@ cd build && gcc  ../tools/traktor_s4_mk3_screen_test.c `pkg-config --cflags --li
 ```
 <!-- Begin AI-generated documentation. -->
 
-## Predominant melody prototype
+## Full-song melody analysis
 
-`melody_analysis.py` is an optional offline experiment, independent of the
-Mixxx player and library database. Use a Python environment with Essentia
-(tested with Python 3.12 and `essentia==2.1b6.dev1389`):
+For the Linux source build, enable automatic deck analysis from the repository root:
+
+```sh
+python3.12 -m venv build/melody-venv
+build/melody-venv/bin/python -m pip install essentia==2.1b6.dev1389
+```
+
+Loading a deck queues the full track for one low-priority worker. It writes
+`track.ext.mixxx.json` next to the audio, so the folder must be writable.
+The worker uses the available Mixxx beat grid or estimates beats if needed.
+It reuses its own analysis until file size, modification time or grid changes.
+Existing third-party sidecars are left alone. No library-wide scan is required.
+For manual analysis, run these commands in the same environment:
 
 ```sh
 python tools/melody_analysis.py track.mp3 > melody.json
 python -m unittest discover -s tools -p test_melody_analysis.py
 ```
 
-The JSON contains approximate notes, their start and end times in seconds,
+The JSON contains approximate notes, their start and end times in seconds
+(`start_s`, `end_s`) and microseconds (`start_us`, `end_us`) from track start,
 and raw confidence (not a probability). Use `--confidence` or
 `--min-note-ms` to trim less salient or very short notes.
 Unvoiced sections are left empty. A detected note is not a

@@ -58,7 +58,13 @@ class EngineMixerTest
     };
     void assertBuffers() {
         QString testname = QString(::testing::UnitTest::GetInstance()->current_test_info()->name());
-        assertMainBufferMatchesGolden(testname);
+        if (std::get<1>(GetParam())) {
+            for (const auto sample : m_pEngineMixer->getMainBuffer()) {
+                ASSERT_FLOAT_EQ(0.f, sample);
+            }
+        } else {
+            assertMainBufferMatchesGolden(testname);
+        }
         assertHeadphoneBufferMatchesGolden(testname);
     }
 
@@ -121,19 +127,11 @@ TEST_P(EngineMixerTest, OutputWorks) {
         EXPECT_CALL(*pChannel, updateActiveState())
                 .Times(1)
                 .WillOnce(Return(EngineChannel::ActiveState::Active));
-        // behavior needs to differ slightly depending on whether channel is PFL
-        if (isPfl) {
-            EXPECT_CALL(*pChannel, isActive())
-                    .Times(2)
-                    .WillRepeatedly(Return(true));
-        } else {
-            EXPECT_CALL(*pChannel, isActive())
-                    .Times(1)
-                    .WillOnce(Return(true));
-        }
-        EXPECT_CALL(*pChannel, isMainMixEnabled())
-                .Times(1)
+        EXPECT_CALL(*pChannel, isActive())
                 .WillOnce(Return(true));
+        EXPECT_CALL(*pChannel, isMainMixEnabled())
+                .Times(isPfl ? 0 : 1)
+                .WillRepeatedly(Return(true));
         EXPECT_CALL(*pChannel, isPflEnabled())
                 .Times(1)
                 .WillOnce(Return(isPfl));

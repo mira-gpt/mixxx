@@ -1,5 +1,45 @@
 <Template>
   <PushButton>
+    <ObjectName>DeckBeatOne</ObjectName>
+    <TooltipId>deck_beat_one</TooltipId>
+    <Size>62f,22f</Size>
+    <NumberStates>2</NumberStates>
+    <RightClickIsPushButton>true</RightClickIsPushButton>
+    <State>
+      <Number>0</Number>
+      <Text>BEAT</Text>
+      <Alignment>center</Alignment>
+      <Unpressed scalemode="STRETCH">skins:LateNight/<Variable name="BtnScheme"/>/buttons/btn_embedded_square.svg</Unpressed>
+    </State>
+    <State>
+      <Number>1</Number>
+      <Text>BEAT 1</Text>
+      <Alignment>center</Alignment>
+      <Unpressed scalemode="STRETCH">skins:LateNight/<Variable name="BtnScheme"/>/buttons/btn_embedded_square_active.svg</Unpressed>
+    </State>
+    <Connection>
+      <ConfigKey><Variable name="Group"/>,deck_beat_marked</ConfigKey>
+      <ConnectValueFromWidget>false</ConnectValueFromWidget>
+    </Connection>
+    <Connection>
+      <ConfigKey><Variable name="Group"/>,mark_deck_beat_one</ConfigKey>
+      <ButtonState>LeftButton</ButtonState>
+      <ConnectValueToWidget>false</ConnectValueToWidget>
+      <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+    </Connection>
+    <Connection>
+      <ConfigKey><Variable name="Group"/>,clear_deck_beat_one</ConfigKey>
+      <ButtonState>RightButton</ButtonState>
+      <ConnectValueToWidget>false</ConnectValueToWidget>
+      <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+    </Connection>
+    <Connection>
+      <ConfigKey><Variable name="Group"/>,live_source</ConfigKey>
+      <Transform><Not/></Transform>
+      <BindProperty>visible</BindProperty>
+    </Connection>
+  </PushButton>
+  <PushButton>
     <ObjectName>MidiPhaseSnap</ObjectName>
     <TooltipId>midi_phase_snap</TooltipId>
     <Size>62f,22f</Size>

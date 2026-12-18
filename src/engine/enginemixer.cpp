@@ -298,7 +298,9 @@ void EngineMixer::processChannels(std::size_t bufferSize) {
             continue;
         }
 
-        if (pChannel->isTalkoverEnabled() &&
+        const bool pfl = pChannel->isPflEnabled();
+        const bool headphonesOnly = pfl && pChannel->isPrimaryDeck();
+        if (!headphonesOnly && pChannel->isTalkoverEnabled() &&
                 !pChannelInfo->m_pMuteControl->toBool()) {
             // talkover is an exclusive channel
             // once talkover is enabled it is not used in
@@ -318,7 +320,7 @@ void EngineMixer::processChannels(std::size_t bufferSize) {
                 gainCache.m_fadeout = true;
                 m_activeTalkoverChannels.append(pChannelInfo);
             }
-            if (pChannel->isMainMixEnabled() &&
+            if (!headphonesOnly && pChannel->isMainMixEnabled() &&
                     !pChannelInfo->m_pMuteControl->toBool()) {
                 // the xFader-Mix
                 m_activeBusChannels[pChannel->getOrientation()].append(pChannelInfo);
@@ -334,7 +336,7 @@ void EngineMixer::processChannels(std::size_t bufferSize) {
 
         // If the channel is enabled for previewing in headphones, copy it
         // over to the headphone buffer
-        if (pChannel->isPflEnabled()) {
+        if (pfl) {
             m_activeHeadphoneChannels.append(pChannelInfo);
         } else {
             // Check if we need to fade out the channel

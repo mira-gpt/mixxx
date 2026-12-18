@@ -5,7 +5,43 @@
 #include <QVarLengthArray>
 
 #include "control/controlobject.h"
+#include "engine/controls/deckbeatcontrol.h"
 #include "track/beats.h"
+
+class DeckBeatCycle {
+  public:
+    DeckBeatCycle(const QString& group, const mixxx::Beats& beats,
+            const mixxx::Beats::ConstIterator& start) {
+        if (group.isEmpty() || start == beats.cend() || !beats.firstBeat().isValid()) {
+            return;
+        }
+        const auto* mark = dynamic_cast<const DeckBeatControl*>(
+                ControlObject::getControl(ConfigKey(group, "deck_beat_one")));
+        if (!mark) {
+            return;
+        }
+        m_indices = mark->indices();
+        if (m_indices.isEmpty()) {
+            return;
+        }
+        m_length = static_cast<int>(
+                ControlObject::get(ConfigKey("[InternalClock]", "midi_clock_beats")));
+        m_index = start - beats.iteratorFrom(beats.firstBeat());
+    }
+
+    bool nextIsFirst() {
+        if (m_length <= 0) {
+            return false;
+        }
+        const auto index = m_index++;
+        return (index - DeckBeatControl::anchor(m_indices, index)) % m_length == 0;
+    }
+
+  private:
+    int m_length = 0;
+    int m_index = 0;
+    QList<int> m_indices;
+};
 
 struct MidiBeatLine {
     double sample;

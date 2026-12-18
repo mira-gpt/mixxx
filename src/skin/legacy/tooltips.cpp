@@ -485,9 +485,17 @@ void Tooltips::addStandardTooltips() {
             << tr("Adjust Beatgrid")
             << tr("Adjust beatgrid to match another playing deck.");
 
+    // Begin AI-generated text.
+    add("deck_beat_one")
+            << tr("Deck Beat One")
+            << tr("Left-click to align the beatgrid to the playhead and mark beat 1. If BPM is locked, mark the nearest beat instead. Right-click to remove the nearest saved mark.");
+    // End AI-generated text.
+
     add("midi_phase_snap")
             << tr("Snap MIDI Beat")
-            << tr("Left-click to align this track to the MIDI clock. Right-click to align the global MIDI clock to this deck. Tempo stays unchanged.");
+            // Begin AI-generated text.
+            << tr("Left-click to match this deck's BPM and numbered beat to MIDI. Right-click to align the global MIDI clock to this deck's beat without changing tempo.");
+            // End AI-generated text.
 
     add("midi_clock_override")
             << tr("MIDI Clock Mode")

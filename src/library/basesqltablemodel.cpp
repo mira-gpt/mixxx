@@ -90,6 +90,9 @@ void BaseSqlTableModel::initSortColumnMapping() {
             TrackModel::SortColumnId::NativeLocation)] =
             fieldIndex(ColumnCache::COLUMN_TRACKLOCATIONSTABLE_LOCATION);
     m_columnIndexBySortColumnId[static_cast<int>(
+            TrackModel::SortColumnId::Location)] =
+            fieldIndex(ColumnCache::COLUMN_LIBRARY_RELATIVE_PATH);
+    m_columnIndexBySortColumnId[static_cast<int>(
             TrackModel::SortColumnId::Comment)] =
             fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_COMMENT);
     m_columnIndexBySortColumnId[static_cast<int>(

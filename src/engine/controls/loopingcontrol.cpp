@@ -179,7 +179,7 @@ LoopingControl::LoopingControl(const QString& group,
                 const auto beats = m_pBeats;
                 const auto pos = m_currentPosition.getValue();
                 if (!beats || !pos.isValid() || !std::isfinite(delta) ||
-                        delta == 0.0 || std::abs(delta) > 0.5) {
+                        delta == 0.0 || std::abs(delta) > 127.0) {
                     return;
                 }
                 const auto target = beats->findNBeatsFromPosition(pos, delta);

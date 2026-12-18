@@ -1,13 +1,15 @@
 #include "library/mixxxlibraryfeature.h"
 
 #include <QtDebug>
-#ifdef __ENGINEPRIME__
 #include <QMenu>
-#endif
+#include <QMessageBox>
+#include <QSqlQuery>
+#include <QSqlError>
 
 #include "library/basetrackcache.h"
 #include "library/dao/trackschema.h"
 #include "library/library.h"
+#include "library/library_prefs.h"
 #include "library/librarytablemodel.h"
 #include "library/missing_hidden/dlghidden.h"
 #include "library/missing_hidden/dlgmissing.h"
@@ -20,9 +22,8 @@
 #include "sources/soundsourceproxy.h"
 #include "util/dnd.h"
 #include "widget/wlibrary.h"
-#ifdef __ENGINEPRIME__
 #include "widget/wlibrarysidebar.h"
-#endif
+#include "widget/wtrackmenu.h"
 
 MixxxLibraryFeature::MixxxLibraryFeature(Library* pLibrary,
         UserSettingsPointer pConfig)
@@ -201,12 +202,10 @@ void MixxxLibraryFeature::searchAndActivate(const QString& query) {
     selectAndActivate();
 }
 
-#ifdef __ENGINEPRIME__
 void MixxxLibraryFeature::bindSidebarWidget(WLibrarySidebar* pSidebarWidget) {
     // store the sidebar widget pointer for later use in onRightClick
     m_pSidebarWidget = pSidebarWidget;
 }
-#endif
 
 void MixxxLibraryFeature::slotUpdateTrackCount() {
     m_trackCount = m_pLibraryTableModel->rowCount();
@@ -261,10 +260,41 @@ bool MixxxLibraryFeature::dragMoveAccept(const QList<QUrl>& urls) {
     return DragAndDropHelper::urlsContainSupportedTrackFiles(urls, true);
 }
 
-#ifdef __ENGINEPRIME__
 void MixxxLibraryFeature::onRightClick(const QPoint& globalPos) {
     QMenu menu(m_pSidebarWidget);
+#ifdef __ENGINEPRIME__
     menu.addAction(m_pExportLibraryAction.get());
-    menu.exec(globalPos);
-}
+    menu.addSeparator();
 #endif
+    // Begin AI-generated text.
+    auto* clear = menu.addAction(tr("Clear All Performance Metadata for Entire Library…"));
+    if (menu.exec(globalPos) != clear) {
+        return;
+    }
+    const auto title = tr("Reset Entire Track Library");
+    if (m_pConfig->getValue(mixxx::library::prefs::kSyncTrackMetadataConfigKey, false)) {
+        QMessageBox::warning(m_pSidebarWidget, title,
+                tr("Disable automatic metadata export in Library preferences first to protect file tags."));
+        return;
+    }
+    TrackIdList ids;
+    QSqlQuery query(m_pTrackCollection->database());
+    query.setForwardOnly(true);
+    if (!query.exec(QStringLiteral("SELECT id FROM library ORDER BY id"))) {
+        QMessageBox::warning(m_pSidebarWidget, title, tr("Could not read the library."));
+        return;
+    }
+    while (query.next()) {
+        ids.append(TrackId(query.value(0)));
+    }
+    if (query.lastError().isValid()) {
+        QMessageBox::warning(m_pSidebarWidget, title, tr("Could not read the entire library."));
+        return;
+    }
+    query.finish();
+    if (ids.isEmpty()) {
+        return;
+    }
+    WTrackMenu::resetEntireLibrary(m_pSidebarWidget, m_pLibrary, ids);
+    // End AI-generated text.
+}

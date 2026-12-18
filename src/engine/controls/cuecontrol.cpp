@@ -119,6 +119,9 @@ CueControl::CueControl(const QString& group,
     m_pBeatLoopSize = make_parented<ControlProxy>(group, "beatloop_size", this);
 
     m_pCuePoint = std::make_unique<ControlObject>(ConfigKey(group, "cue_point"));
+    m_pLoadCuePosition = std::make_unique<ControlObject>(ConfigKey(group, "load_cue_position"));
+    m_pLoadCuePosition->setReadOnly();
+    m_pLoadCuePosition->forceSet(0.0);
     m_pCuePoint->set(Cue::kNoPosition);
 
     m_pCueMode = std::make_unique<ControlObject>(ConfigKey(group, "cue_mode"));
@@ -598,6 +601,7 @@ void CueControl::trackLoaded(TrackPointer pNewTrack) {
         setHotcueFocusIndex(Cue::kNoHotCue);
         m_pLoadedTrack.reset();
         m_usedSeekOnLoadPosition.setValue(mixxx::audio::kStartFramePos);
+        m_pLoadCuePosition->forceSet(0.0);
     }
 
     if (!pNewTrack) {
@@ -706,6 +710,7 @@ void CueControl::seekOnLoad(mixxx::audio::FramePos seekOnLoadPosition) {
     DEBUG_ASSERT(seekOnLoadPosition.isValid());
     seekExact(seekOnLoadPosition);
     m_usedSeekOnLoadPosition.setValue(seekOnLoadPosition);
+    m_pLoadCuePosition->forceSet(seekOnLoadPosition.toEngineSamplePos());
 }
 
 void CueControl::slotCueModeChanged(double) {
