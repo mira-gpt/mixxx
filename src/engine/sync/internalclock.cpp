@@ -1,5 +1,7 @@
 #include "engine/sync/internalclock.h"
 
+#include <cmath>
+
 #include <QtDebug>
 
 #include "control/controllinpotmeter.h"
@@ -48,6 +50,26 @@ InternalClock::InternalClock(const QString& group, SyncableListener* pEngineSync
     m_pSyncLeaderEnabled->connectValueChangeRequest(
             this, &InternalClock::slotSyncLeaderEnabledChangeRequest, Qt::DirectConnection);
     m_pSyncLeaderEnabled->addAlias(ConfigKey(m_group, QStringLiteral("sync_master")));
+
+    m_pMidiClockBpm.reset(new ControlObject(ConfigKey(m_group, "midi_clock_bpm")));
+    m_pMidiClockPosition.reset(new ControlObject(ConfigKey(m_group, "midi_clock_position")));
+    m_pMidiClockPosition->setReadOnly();
+    m_pMidiClockAnchor.reset(new ControlObject(ConfigKey(m_group, "midi_clock_anchor")));
+    m_pMidiClockAnchor->setReadOnly();
+    m_pMidiClockAnchor->forceSet(-1.0);
+    m_pMidiClockOverride.reset(new ControlPushButton(ConfigKey(m_group, "midi_clock_override")));
+    m_pMidiClockOverride->setBehavior(mixxx::control::ButtonMode::Toggle, 3);
+    connect(m_pMidiClockOverride.data(),
+            &ControlObject::valueChanged,
+            this,
+            [this](double mode) {
+                if (mode == 1.0) {
+                    m_pMidiClockAnchor->forceSet(m_pMidiClockPosition->get());
+                } else {
+                    m_pMidiClockAnchor->forceSet(mode == 2.0 ? -2.0 : -1.0);
+                }
+            },
+            Qt::DirectConnection);
 }
 
 InternalClock::~InternalClock() {
@@ -214,6 +236,12 @@ void InternalClock::onCallbackStart(mixxx::audio::SampleRate, std::size_t) {
 }
 
 void InternalClock::onCallbackEnd(mixxx::audio::SampleRate sampleRate, std::size_t bufferSize) {
+    const double midiBpm = m_pMidiClockBpm->get();
+    if (std::isfinite(midiBpm) && midiBpm > 0.0 && midiBpm <= 400.0 && sampleRate.isValid()) {
+        m_midiClockPosition += (bufferSize / 2.0) * midiBpm / (sampleRate.toDouble() * 60.0);
+        m_pMidiClockPosition->forceSet(m_midiClockPosition);
+    }
+
     updateBeatLength(sampleRate, getBpm());
 
     // stereo samples, so divide by 2

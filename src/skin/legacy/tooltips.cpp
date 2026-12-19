@@ -485,6 +485,10 @@ void Tooltips::addStandardTooltips() {
             << tr("Adjust Beatgrid")
             << tr("Adjust beatgrid to match another playing deck.");
 
+    add("midi_clock_override")
+            << tr("MIDI Clock Mode")
+            << tr("Cycle Auto, Manual and Off. Entering Manual marks this moment as beat one; Off stops MIDI Clock output.");
+
     add("beats_undo_adjustment")
             << tr("Revert last BPM/Beatgrid Change")
             << tr("Revert last BPM/Beatgrid Change of the loaded track.");
