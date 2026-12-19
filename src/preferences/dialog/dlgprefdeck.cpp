@@ -442,6 +442,8 @@ DlgPrefDeck::~DlgPrefDeck() {
 }
 
 void DlgPrefDeck::slotUpdate() {
+    checkBoxAutoEjectOnDrop->setChecked(m_pConfig->getValue(kConfigKeyAutoEjectOnDrop, false));
+    checkBoxWarnMismatchingSongs->setChecked(m_pConfig->getValue(kConfigKeyWarnMismatchingSongs, true));
     checkBoxIntroStartMove->setChecked(m_pConfig->getValue(
             ConfigKey(kControlsGroup, QStringLiteral("SetIntroStartAtMainCue")), false));
 
@@ -524,6 +526,8 @@ void DlgPrefDeck::slotUpdate() {
 }
 
 void DlgPrefDeck::slotResetToDefaults() {
+    checkBoxAutoEjectOnDrop->setChecked(false);
+    checkBoxWarnMismatchingSongs->setChecked(true);
     // Track time display mode
     slotSetTrackTimeDisplay(kDefaultPositionDisplayType);
 
@@ -715,6 +719,8 @@ void DlgPrefDeck::slotApply() {
     m_pConfig->setValue(ConfigKey(kControlsGroup, QStringLiteral("CueDefault")), m_cueMode);
 
     m_pConfig->setValue(kConfigKeyLoadWhenDeckPlaying, m_loadWhenDeckPlaying);
+    m_pConfig->setValue(kConfigKeyAutoEjectOnDrop, checkBoxAutoEjectOnDrop->isChecked());
+    m_pConfig->setValue(kConfigKeyWarnMismatchingSongs, checkBoxWarnMismatchingSongs->isChecked());
 
     m_pConfig->setValue(ConfigKey(kControlsGroup, QStringLiteral("CueRecall")), m_seekOnLoadMode);
     m_pConfig->setValue(ConfigKey(kControlsGroup, QStringLiteral("CloneDeckOnLoadDoubleTap")),

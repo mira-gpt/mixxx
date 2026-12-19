@@ -71,7 +71,12 @@ QList<mixxx::FileInfo> dropEventFiles(
 // or the settings allow interrupting a playing player.
 bool allowLoadToPlayer(
         const QString& group,
-        UserSettingsPointer pConfig) {
+        UserSettingsPointer pConfig,
+        bool clone) {
+    if (!clone && PlayerManager::isDeckGroup(group) &&
+            pConfig->getValue(kConfigKeyAutoEjectOnDrop, false)) {
+        return true;
+    }
     // Always allow loads to preview decks
     if (PlayerManager::isPreviewDeckGroup(group)) {
         return true;
@@ -280,7 +285,7 @@ void DragAndDropHelper::handleTrackDragEnterEvent(
         QDragEnterEvent* pEvent,
         const QString& group,
         UserSettingsPointer pConfig) {
-    if (allowLoadToPlayer(group, pConfig) &&
+    if (allowLoadToPlayer(group, pConfig, allowDeckCloneAttempt(*pEvent, group)) &&
             dragEnterAccept(*pEvent->mimeData(), group, true, false)) {
         pEvent->acceptProposedAction();
     } else {
@@ -295,8 +300,9 @@ void DragAndDropHelper::handleTrackDropEvent(
         TrackDropTarget& target,
         const QString& group,
         UserSettingsPointer pConfig) {
-    if (allowLoadToPlayer(group, pConfig)) {
-        if (allowDeckCloneAttempt(*pEvent, group)) {
+    const bool clone = allowDeckCloneAttempt(*pEvent, group);
+    if (allowLoadToPlayer(group, pConfig, clone)) {
+        if (clone) {
             pEvent->accept();
             target.emitCloneDeck(pEvent->mimeData()->text(), group);
             return;

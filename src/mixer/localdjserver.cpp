@@ -31,6 +31,7 @@
 #include "engine/enginebuffer.h"
 #include "mixer/basetrackplayer.h"
 #include "mixer/deck.h"
+#include "mixer/melodygrid.h"
 #include "mixer/playermanager.h"
 #include "sources/soundsourceproxy.h"
 #include "track/beats.h"
@@ -395,10 +396,13 @@ void LocalDjServer::watchDecks() {
     }
 }
 
-QJsonObject LocalDjServer::status(bool visual) const {
+QJsonObject LocalDjServer::status(bool visual, int melodyDeck) const {
     QJsonArray decks;
     if (m_pPlayerManager) {
         for (int index = 0; index < m_pPlayerManager->numberOfDecks(); ++index) {
+            if (melodyDeck && index + 1 != melodyDeck) {
+                continue;
+            }
             const auto group = PlayerManager::groupForDeck(index);
             const auto* pDeck = m_pPlayerManager->getDeckBase(index);
             const auto pTrack = pDeck ? pDeck->getLoadedTrack() : TrackPointer{};
@@ -448,6 +452,13 @@ QJsonObject LocalDjServer::status(bool visual) const {
                 }
                 if (visual) {
                     deck.insert(QStringLiteral("path"), pTrack->getLocation());
+                    if (melodyDeck) {
+                        const auto grid = mixxx::melodyGridUs(pTrack->getBeats(), duration);
+                        if (!grid.isEmpty()) {
+                            deck.insert(QStringLiteral("bar_grid"),
+                                    QJsonObject{{QStringLiteral("beat_timestamps_us"), grid}});
+                        }
+                    }
                     if (std::isfinite(duration) && duration > 0) {
                         deck.insert(QStringLiteral("duration_us"), std::round(duration * 1e6));
                     }
@@ -536,6 +547,9 @@ void LocalDjServer::readCommand(QLocalSocket* pClient) {
     }
     if (command == "status") {
         reply(pClient, status());
+    } else if (command.startsWith("melody ") && command.size() == 8 &&
+            command.at(7) >= '1' && command.at(7) <= '4' && !pClient->bytesAvailable()) {
+        reply(pClient, status(true, command.at(7) - '0'));
     } else if (command == "ping") {
         reply(pClient, {{QStringLiteral("v"), 1}, {QStringLiteral("ok"), true}});
     } else if (command.startsWith("play ") && pClient->bytesAvailable() == 0) {

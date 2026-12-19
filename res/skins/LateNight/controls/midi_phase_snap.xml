@@ -71,10 +71,14 @@
       <BindProperty>visible</BindProperty>
     </Connection>
   </WidgetGroup>
+  <WidgetGroup>
+    <Layout>horizontal</Layout>
+    <SizePolicy>min,min</SizePolicy>
+    <Children>
   <PushButton>
     <ObjectName>MidiPhaseSnap</ObjectName>
     <TooltipId>midi_phase_snap</TooltipId>
-    <Size>62f,22f</Size>
+    <Size>40f,22f</Size>
     <NumberStates>1</NumberStates>
     <RightClickIsPushButton>true</RightClickIsPushButton>
     <State>
@@ -97,4 +101,39 @@
       <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
     </Connection>
   </PushButton>
+  <PushButton>
+    <ObjectName>MidiStartOnOne</ObjectName>
+    <TooltipId>midi_start_on_one</TooltipId>
+    <Size>22f,22f</Size>
+    <NumberStates>2</NumberStates>
+    <State>
+      <Number>0</Number>
+      <Text>1</Text>
+      <Alignment>center</Alignment>
+      <Unpressed scalemode="STRETCH">skins:LateNight/<Variable name="BtnScheme"/>/buttons/btn_embedded_square.svg</Unpressed>
+    </State>
+    <State>
+      <Number>1</Number>
+      <Text>1</Text>
+      <Alignment>center</Alignment>
+      <Unpressed scalemode="STRETCH">skins:LateNight/<Variable name="BtnScheme"/>/buttons/btn_embedded_square_active.svg</Unpressed>
+    </State>
+    <Connection>
+      <ConfigKey><Variable name="Group"/>,midi_start_armed</ConfigKey>
+      <ConnectValueFromWidget>false</ConnectValueFromWidget>
+    </Connection>
+    <Connection>
+      <ConfigKey><Variable name="Group"/>,midi_start_on_one</ConfigKey>
+      <ButtonState>LeftButton</ButtonState>
+      <ConnectValueToWidget>false</ConnectValueToWidget>
+      <EmitOnPressAndRelease>true</EmitOnPressAndRelease>
+    </Connection>
+    <Connection>
+      <ConfigKey><Variable name="Group"/>,live_source</ConfigKey>
+      <Transform><Not/></Transform>
+      <BindProperty>enabled</BindProperty>
+    </Connection>
+  </PushButton>
+    </Children>
+  </WidgetGroup>
 </Template>

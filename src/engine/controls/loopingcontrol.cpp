@@ -170,6 +170,28 @@ LoopingControl::LoopingControl(const QString& group,
 
     auto* pSnapDeck = new ControlPushButton(ConfigKey(group, "snap_beat_to_midi"));
     pSnapDeck->setParent(this);
+    auto* pStartOnOne = new ControlPushButton(ConfigKey(group, "midi_start_on_one"));
+    pStartOnOne->setParent(this);
+    auto* pStartArmed = new ControlObject(ConfigKey(group, "midi_start_armed"));
+    pStartArmed->setParent(this);
+    auto* pStartAtMark = new ControlObject(ConfigKey(group, "midi_start_at_mark"));
+    pStartAtMark->setParent(this);
+    pStartAtMark->connectValueChangeRequest(this,
+            [this, group](double value) {
+                const auto beats = m_pBeats;
+                if (value <= 0 || !beats || !beats->firstBeat().isValid()) {
+                    return;
+                }
+                const auto index = ControlObject::get(ConfigKey(group, "deck_first_saved_beat"));
+                if (index < 0 || !ControlObject::toBool(ConfigKey(group, "deck_beat_marked"))) {
+                    return;
+                }
+                const auto target = *(beats->iteratorFrom(beats->firstBeat()) + static_cast<int>(index));
+                if (target.isValid()) {
+                    seekExact(target);
+                }
+            },
+            Qt::DirectConnection);
     auto* pSnapClock = new ControlPushButton(ConfigKey(group, "snap_midi_to_beat"));
     pSnapClock->setParent(this);
     auto* pPhaseJump = new ControlObject(ConfigKey(group, "midi_phase_jump"));

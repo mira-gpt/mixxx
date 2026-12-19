@@ -181,6 +181,29 @@ CUP mode:
         </item>
        </layout>
       </item>
+      <item row="8" column="1" colspan="2">
+       <widget class="QCheckBox" name="checkBoxWarnMismatchingSongs">
+        <property name="text">
+         <string>Warn me on mismatching songs</string>
+        </property>
+        <property name="toolTip">
+         <string>Ask before loading a track shorter than 3 minutes or more than 20 BPM away from the global MIDI tempo.</string>
+        </property>
+        <property name="checked">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item row="7" column="1" colspan="2">
+       <widget class="QCheckBox" name="checkBoxAutoEjectOnDrop">
+        <property name="text">
+         <string>Auto Eject Deck on D&amp;&amp;D</string>
+        </property>
+        <property name="toolTip">
+         <string>Dropping a track onto a deck or waveform replaces even a playing track and loads the new track paused. Overrides the playing deck preference for track drops only.</string>
+        </property>
+       </widget>
+      </item>
       <item row="6" column="1" colspan="2">
        <widget class="QCheckBox" name="checkBoxCloneDeckOnLoadDoubleTap">
         <property name="toolTip">
@@ -669,6 +692,8 @@ You can always drag-and-drop tracks on screen to clone a deck.</string>
   <tabstop>comboBoxLoadPoint</tabstop>
   <tabstop>comboBoxLoadWhenDeckPlaying</tabstop>
   <tabstop>checkBoxCloneDeckOnLoadDoubleTap</tabstop>
+  <tabstop>checkBoxAutoEjectOnDrop</tabstop>
+  <tabstop>checkBoxWarnMismatchingSongs</tabstop>
   <tabstop>ComboBoxRateRange</tabstop>
   <tabstop>checkBoxInvertSpeedSlider</tabstop>
   <tabstop>checkBoxResetPitch</tabstop>

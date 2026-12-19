@@ -10,6 +10,7 @@
 #include <QMutexLocker>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QScopedValueRollback>
 
 #include "audio/types.h"
 #include "control/controlobject.h"
@@ -25,10 +26,12 @@
 #include "library/trackcollectionmanager.h"
 #include "mixer/auxiliary.h"
 #include "mixer/deck.h"
+#include "mixer/melodygrid.h"
 #include "mixer/microphone.h"
 #include "mixer/previewdeck.h"
 #include "mixer/sampler.h"
 #include "mixer/samplerbank.h"
+#include "mixer/songwarning.h"
 #include "moc_playermanager.cpp"
 #include "preferences/dialog/dlgprefdeck.h"
 #include "soundio/soundmanager.h"
@@ -115,6 +118,7 @@ class DeckBeatEditor final : public QObject {
               m_group(deck->getGroup()),
               m_anchor(m_group),
               m_marked(ConfigKey(m_group, "deck_beat_marked")),
+              m_firstSaved(ConfigKey(m_group, "deck_first_saved_beat")),
               m_add(ConfigKey(m_group, "mark_deck_beat_one")),
               m_remove(ConfigKey(m_group, "clear_deck_beat_one")),
               m_snap(ConfigKey(m_group, "snap_one_to_midi")),
@@ -127,6 +131,8 @@ class DeckBeatEditor final : public QObject {
             }
         });
         m_marked.setReadOnly();
+        m_firstSaved.setReadOnly();
+        m_firstSaved.forceSet(-2);
         connect(deck, &BaseTrackPlayer::newTrackLoaded, this, &DeckBeatEditor::load);
         connect(deck, &BaseTrackPlayer::trackUnloaded, this, [this] { load({}); });
         connect(&m_add, &ControlObject::valueChanged, this, [this](double v) {
@@ -197,7 +203,7 @@ class DeckBeatEditor final : public QObject {
 
     void rebuild() {
         QList<int> indices;
-        bool hasManualMarks = false;
+        int firstSaved = -2;
         const auto beats = m_track ? m_track->getBeats() : nullptr;
         followGridTranslation(beats);
         if (beats && beats->firstBeat().isValid() && beats->getSampleRate().toDouble() > 0) {
@@ -209,7 +215,9 @@ class DeckBeatEditor final : public QObject {
                     indices.append(beats->iteratorFrom(closest) - first);
                 }
             }
-            hasManualMarks = !indices.isEmpty();
+            if (!indices.isEmpty()) {
+                firstSaved = indices.first();
+            }
             const auto cue = mixxx::audio::FramePos::fromEngineSamplePosMaybeInvalid(
                     ControlObject::get(ConfigKey(m_group, "load_cue_position")));
             const auto downbeat = beats->findClosestBeat(
@@ -222,7 +230,8 @@ class DeckBeatEditor final : public QObject {
             }
         }
         m_anchor.setIndices(indices);
-        m_marked.forceSet(hasManualMarks ? 1 : 0);
+        m_firstSaved.forceSet(firstSaved);
+        m_marked.forceSet(firstSaved != -2 ? 1 : 0);
         updateAnchor();
     }
 
@@ -327,6 +336,7 @@ class DeckBeatEditor final : public QObject {
     QString m_group;
     DeckBeatControl m_anchor;
     ControlObject m_marked;
+    ControlObject m_firstSaved;
     ControlPushButton m_add;
     ControlPushButton m_remove;
     ControlPushButton m_snap;
@@ -422,17 +432,7 @@ class DeckMelodyQueue final : public QObject {
         }
         m_active = m_pending.firstKey();
         const auto track = m_pending.take(m_active);
-        QJsonArray grid;
-        const auto beats = track->getBeats();
-        if (beats && beats->firstBeat().isValid() && beats->getSampleRate().toDouble() > 0) {
-            const auto rate = beats->getSampleRate().toDouble();
-            const auto duration = track->getDuration();
-            auto it = beats->iteratorFrom(beats->firstBeat());
-            while (grid.size() < 50000 && (*it).isValid() && (*it).value() < duration * rate) {
-                grid.append(qRound64((*it).value() * 1e6 / rate));
-                ++it;
-            }
-        }
+        const auto grid = mixxx::melodyGridUs(track->getBeats(), track->getDuration());
         m_worker.setArguments({QStringLiteral("-I"), QStringLiteral("-B"), m_script, m_active});
         m_worker.start();
         m_worker.write(QJsonDocument(grid).toJson(QJsonDocument::Compact));
@@ -962,6 +962,22 @@ Auxiliary* PlayerManager::getAuxiliary(unsigned int auxiliary) const {
     return m_auxiliaries[auxiliary - 1];
 }
 
+bool PlayerManager::confirmDeckLoad(const TrackPointer& track, const QString& group) {
+    int number = 0;
+    if (!track || !isDeckGroup(group, &number) ||
+            !m_pConfig->getValue(kConfigKeyWarnMismatchingSongs, true)) {
+        return true;
+    }
+    if (m_confirmingDeckLoad) {
+        return false;
+    }
+    QScopedValueRollback<bool> guard(m_confirmingDeckLoad, true);
+    const auto title = track->getTitle();
+    return mixxx::confirmSongLoad(title.isEmpty() ? QFileInfo(track->getLocation()).fileName() : title,
+            number, track->getDuration(), track->getBpm(),
+            ControlObject::get(ConfigKey("[InternalClock]", "midi_clock_bpm")));
+}
+
 void PlayerManager::slotCloneDeck(const QString& source_group, const QString& target_group) {
     BaseTrackPlayer* pPlayer = getPlayer(target_group);
 
@@ -1017,6 +1033,10 @@ void PlayerManager::slotLoadTrackToPlayer(
             // so clone another playing deck instead of loading the selected track
             clone = true;
         }
+        if (!clone && !autoDjSkipClone && !confirmDeckLoad(pTrack, group)) {
+            m_lastLoadedPlayer.clear();
+            return;
+        }
 
 #ifdef __STEM__
         // Reset the QuickFx of stem to their default value
@@ -1066,6 +1086,11 @@ void PlayerManager::slotLoadLocationToPlayer(
 
 void PlayerManager::slotLoadLocationToPlayerMaybePlay(
         const QString& location, const QString& group) {
+    if (isDeckGroup(group) && m_pConfig->getValue(kConfigKeyAutoEjectOnDrop, false)) {
+        m_lastLoadedPlayer.clear();
+        slotLoadLocationToPlayer(location, group, false);
+        return;
+    }
     bool play = false;
     LoadWhenDeckPlaying loadWhenDeckPlaying = m_pConfig->getValue(
             kConfigKeyLoadWhenDeckPlaying, kDefaultLoadWhenDeckPlaying);
@@ -1102,6 +1127,10 @@ void PlayerManager::slotLoadTrackIntoNextAvailableDeck(TrackPointer pTrack) {
         qDebug() << "PlayerManager: No stopped deck found, not loading track!";
         return;
     }
+    locker.unlock();
+    if (!confirmDeckLoad(pTrack, pDeck->getGroup())) {
+        return;
+    }
 #ifdef __STEM__
     // Reset the QuickFx of stem to their default value
     if (m_pConfig->getValue(
@@ -1132,7 +1161,9 @@ void PlayerManager::slotLoadLocationIntoNextAvailableDeck(const QString& locatio
         return;
     }
 
-    slotLoadLocationToPlayer(location, pDeck->getGroup(), play);
+    const auto group = pDeck->getGroup();
+    locker.unlock();
+    slotLoadLocationToPlayer(location, group, play);
 }
 
 void PlayerManager::slotLoadTrackIntoNextAvailableSampler(TrackPointer pTrack) {

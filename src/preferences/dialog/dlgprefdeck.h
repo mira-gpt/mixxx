@@ -21,6 +21,8 @@ constexpr bool kDefaultCloneDeckOnLoad = true;
 
 namespace {
 const ConfigKey kConfigKeyLoadWhenDeckPlaying = ConfigKey("[Controls]", "LoadWhenDeckPlaying");
+const ConfigKey kConfigKeyAutoEjectOnDrop("[Controls]", "AutoEjectDeckOnDrop");
+const ConfigKey kConfigKeyWarnMismatchingSongs("[Controls]", "WarnMismatchingSongs");
 const ConfigKey kConfigKeyAllowTrackLoadToPlayingDeck =
         ConfigKey("[Controls]", "AllowTrackLoadToPlayingDeck");
 constexpr LoadWhenDeckPlaying kDefaultLoadWhenDeckPlaying = LoadWhenDeckPlaying::Reject;

@@ -31,7 +31,7 @@ def has_pitch(pitch, confidence, threshold):
     )
 
 
-def notes_from_contour(pitches, confidences, frame_seconds, threshold, minimum):
+def notes_from_contour(pitches, confidences, frame_seconds, threshold, minimum, *, glitch_seconds=None):
     notes = []
     current = None
     start = 0
@@ -61,7 +61,9 @@ def notes_from_contour(pitches, confidences, frame_seconds, threshold, minimum):
             note = round(69 + 12 * math.log2(pitch / 440))
         labels.append(note)
 
-    max_glitch = int(min(0.020, minimum / 4) / frame_seconds)
+    if glitch_seconds is None:
+        glitch_seconds = min(0.020, minimum / 4)
+    max_glitch = int(glitch_seconds / frame_seconds)
     if max_glitch:
         index = 1
         while index < len(labels):
@@ -169,9 +171,100 @@ def visuals_from_audio(samples):
     }
 
 
+def deck_midrange(samples):
+    from essentia.standard import IIR
+
+    for corner, highpass in ((2500, False), (250, True)):
+        k = math.tan(math.pi * corner / SAMPLE_RATE)
+        for pole in (1, 3, 1, 3):
+            damping = 2 * math.cos(pole * math.pi / 8) * k
+            norm = 1 / (1 + damping + k * k)
+            gain = norm if highpass else k * k * norm
+            samples = IIR(
+                numerator=[gain, (-2 if highpass else 2) * gain, gain],
+                denominator=[1.0, 2 * (k * k - 1) * norm, (1 - damping + k * k) * norm],
+            )(samples)
+    return samples
+
+
+def bass_notes(samples):
+    import numpy as np
+    from essentia.standard import LowPass
+
+    for _ in range(2):
+        samples = LowPass(sampleRate=SAMPLE_RATE, cutoffFrequency=250)(samples)
+    rate = SAMPLE_RATE // 21
+    width, hop, fft = 252, 21, 2048
+    audio = np.pad(samples[::21], (width // 2, width // 2 - 1))
+    frames = np.lib.stride_tricks.sliding_window_view(audio, width)[::hop]
+    window = np.hanning(width)
+    pitches = np.zeros(len(frames))
+    strengths = np.zeros(len(frames))
+    for start in range(0, len(frames), 256):
+        block = frames[start:start + 256]
+        spectrum = np.abs(np.fft.rfft(block * window, n=fft, axis=1))
+        rows = np.arange(len(block))
+        peak = spectrum[:, :int(230 * fft / rate)].argmax(axis=1)
+        a, b, c = (spectrum[rows, peak + shift] for shift in (-1, 0, 1))
+        delta = (c - a) / np.maximum(2 * (2 * b - a - c), 1e-12)
+        hz = (peak + delta) * rate / fft
+        amplitude = 2 * b / window.sum()
+        valid = (peak > 0) & (hz >= 35) & (hz <= 185) & (amplitude >= .003)
+        pitches[start:start + len(block)] = np.where(valid, hz, 0)
+        strengths[start:start + len(block)] = b / np.maximum(spectrum[:, :225].sum(axis=1), 1e-12)
+    return notes_from_contour(pitches, strengths, hop / rate, 0, .07, glitch_seconds=.02)
+
+
+def high_notes(samples):
+    """Track sustained upper partials, rejecting broadband percussion."""
+    import numpy as np
+
+    width, hop = 2048, SAMPLE_RATE // 100
+    window = np.hanning(width)
+    freqs = np.fft.rfftfreq(width, 1 / SAMPLE_RATE)
+    lo, hi = np.searchsorted(freqs, [1000, 4000])
+    frames = np.lib.stride_tricks.sliding_window_view(
+        np.pad(samples, (width // 2, width // 2)), width)[::hop]
+    pitches = np.zeros(len(frames))
+    strengths = np.zeros(len(frames))
+    for start in range(0, len(frames), 256):
+        block = frames[start:start + 256]
+        spectrum = np.abs(np.fft.rfft(block * window, axis=1))
+        band = spectrum[:, lo:hi]
+        peak = lo + band.argmax(axis=1)
+        rows = np.arange(len(block))
+        a, b, c = (spectrum[rows, peak + shift] for shift in (-1, 0, 1))
+        delta = (c - a) / np.maximum(2 * (2 * b - a - c), 1e-12)
+        hz = (peak + np.clip(delta, -.5, .5)) * SAMPLE_RATE / width
+        valid = (b > .6) & (hz >= 1000) & (hz < 4000)
+        pitches[start:start + len(block)] = np.where(valid, hz, 0)
+        strengths[start:start + len(block)] = b**2 / (np.sum(band**2, axis=1) + 1e-10)
+    return notes_from_contour(pitches, strengths, hop / SAMPLE_RATE, .09, .08)
+
+
+def add_note_levels(samples, notes):
+    import numpy as np
+
+    width = int(.08 * SAMPLE_RATE)
+    window = np.hanning(width)
+    window *= 2 / window.sum()
+    phase = np.arange(width) * (-2j * np.pi / SAMPLE_RATE)
+    for note in notes:
+        start = max(0, round(note["start_s"] * SAMPLE_RATE))
+        end = min(len(samples), round(note["end_s"] * SAMPLE_RATE))
+        if end <= start:
+            continue
+        hz = note.get("pitch_hz") or 440 * 2 ** ((note["midi_note"] - 69) / 12)
+        kernel = np.exp(phase * hz) * window
+        offsets = np.linspace(start, max(start, end - width), 3, dtype=int)
+        levels = [abs(np.dot(samples[i:i + width], kernel[:len(samples[i:i + width])]))
+                  for i in offsets]
+        note["level"] = round(float(statistics.median(levels)), 6)
+
+
 def analyze(
     track, confidence, minimum, *, bars=False, beat_grid=None, beats_per_bar=4,
-    visuals=False,
+    visuals=False, mids_only=False, include_bass=False, include_high=False,
 ):
     import essentia
     from essentia.standard import EqualLoudness, MonoLoader, PredominantPitchMelodia
@@ -180,18 +273,28 @@ def analyze(
     samples = MonoLoader(filename=str(track), sampleRate=SAMPLE_RATE)()
     if not len(samples):
         raise ValueError("the track contains no audio samples")
+    melody_input = deck_midrange(samples) if mids_only else samples
+    pitch_options = {"voicingTolerance": 1.0} if mids_only else {}
     pitches, strengths = PredominantPitchMelodia(
-        sampleRate=SAMPLE_RATE, hopSize=HOP_SIZE, guessUnvoiced=False
-    )(EqualLoudness(sampleRate=SAMPLE_RATE)(samples))
+        sampleRate=SAMPLE_RATE, hopSize=HOP_SIZE, guessUnvoiced=False, **pitch_options
+    )(EqualLoudness(sampleRate=SAMPLE_RATE)(melody_input))
+    del melody_input
     duration = len(samples) / SAMPLE_RATE
     result = {
         "version": 1,
-        "algorithm": "predominant-pitch-melodia",
+        "algorithm": "predominant-pitch-melodia" + ("-lr8-mid" if mids_only else ""),
         "duration_s": round(duration, 4),
         "notes": notes_from_contour(
             pitches, strengths, HOP_SIZE / SAMPLE_RATE, confidence, minimum
         ),
     }
+    if include_bass:
+        result["bass_notes"] = bass_notes(samples)
+        add_note_levels(samples, result["notes"])
+        add_note_levels(samples, result["bass_notes"])
+    if include_high:
+        result["high_notes"] = high_notes(samples)
+        add_note_levels(samples, result["high_notes"])
     if bars or beat_grid is not None:
         if beat_grid is None:
             from essentia.standard import RhythmExtractor2013

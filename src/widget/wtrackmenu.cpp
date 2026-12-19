@@ -1,4 +1,5 @@
 #include "widget/wtrackmenu.h"
+#include "track/protectionmark.h"
 
 #include <QCheckBox>
 #include <QDialogButtonBox>
@@ -613,6 +614,22 @@ void WTrackMenu::createActions() {
     }
 }
 
+namespace {
+class SetProtectionMark final : public mixxx::TrackPointerOperation {
+  public:
+    explicit SetProtectionMark(bool enabled) : m_enabled(enabled) {}
+
+  private:
+    void doApply(const TrackPointer& track) const override {
+        const auto grouping = track->getGrouping();
+        if (mixxx::protection::marked(grouping) != m_enabled) {
+            track->setGrouping(mixxx::protection::setMarked(grouping, m_enabled));
+        }
+    }
+    const bool m_enabled;
+};
+}
+
 void WTrackMenu::setupActions() {
     addSeparator();
     if (featureIsEnabled(Feature::SearchRelated)) {
@@ -695,6 +712,15 @@ void WTrackMenu::setupActions() {
     }
 
     if (featureIsEnabled(Feature::Metadata)) {
+        for (bool enabled : {true, false}) {
+            const auto label = enabled ? tr("§§§ Mark as protected") : tr("§§§ Remove protection mark");
+            m_pMetadataMenu->addAction(label, this, [this, enabled, label] {
+                const SetProtectionMark op(enabled);
+                applyTrackPointerOperation(label, &op,
+                        mixxx::ModalTrackBatchOperationProcessor::Mode::ApplyAndSave);
+            });
+        }
+        m_pMetadataMenu->addSeparator();
         m_pMetadataMenu->addAction(m_pImportMetadataFromFileAct);
         m_pMetadataMenu->addAction(m_pExportMetadataAct);
         m_pMetadataMenu->addMenu(m_pCoverMenu);

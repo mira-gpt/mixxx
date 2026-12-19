@@ -1,4 +1,5 @@
 #include "library/basetracktablemodel.h"
+#include "track/protectionmark.h"
 
 #include <QBuffer>
 #include <QGuiApplication>
@@ -669,6 +670,12 @@ QVariant BaseTrackTableModel::roleValue(
     // will be empty
     case Qt::DisplayRole:
         switch (field) {
+        case ColumnCache::COLUMN_LIBRARYTABLE_TITLE:
+            if (role == Qt::DisplayRole) {
+                return mixxx::protection::displayTitle(rawValue.toString(),
+                        rawSiblingValue(index, ColumnCache::COLUMN_LIBRARYTABLE_GROUPING).toString());
+            }
+            return rawValue;
         case ColumnCache::COLUMN_LIBRARYTABLE_DURATION: {
             if (rawValue.isNull()) {
                 return QVariant();

@@ -486,6 +486,9 @@ void Tooltips::addStandardTooltips() {
             << tr("Adjust beatgrid to match another playing deck.");
 
     // Begin AI-generated text.
+    add("midi_start_on_one")
+            << tr("Start on MIDI 1")
+            << tr("Match MIDI tempo now and start in sync on the next red MIDI 1. Click again to cancel the start.");
     add("snap_one_to_midi")
             << tr("Align Blue 1 to MIDI 1")
             << tr("Left-click to move this deck's blue 1 to the red MIDI 1. Locked grids snap to the nearest beat.")

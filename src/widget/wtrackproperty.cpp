@@ -1,4 +1,5 @@
 #include "widget/wtrackproperty.h"
+#include "track/protectionmark.h"
 
 #include <QApplication>
 #include <QDebug>
@@ -109,7 +110,10 @@ void WTrackProperty::updateLabel() {
         return;
     }
     if (m_pCurrentTrack) {
-        setText(getPropertyStringFromTrack(m_displayProperty));
+        const auto text = getPropertyStringFromTrack(m_displayProperty);
+        setText(m_displayProperty == "title" || m_displayProperty == "titleInfo"
+                        ? mixxx::protection::displayTitle(text, m_pCurrentTrack->getGrouping())
+                        : text);
         return;
     }
     setText("");

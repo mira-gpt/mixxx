@@ -266,6 +266,8 @@ class PlayerManager : public PlayerManagerInterface {
     void trackAnalyzerIdle();
 
   private:
+    bool confirmDeckLoad(const TrackPointer& track, const QString& group);
+    bool m_confirmingDeckLoad = false;
     TrackPointer lookupTrack(QString location);
     // Must hold m_mutex before calling this method. Internal method that
     // creates a new deck.

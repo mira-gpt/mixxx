@@ -55,6 +55,12 @@ or detected live phase. A waiting clock starts on the next beat. Neither
 action changes the tempo source or saves changes to the track grid.
 Live inputs cannot seek. Later tempo changes are not followed automatically.
 
+The small **1** next to MIDI sets the tempo and moves the stopped deck to
+its start position immediately. Before the first saved blue marker it cues
+that marker instead of the automatic load cue. Otherwise it cues the nearest
+matching beat one. The next red MIDI 1 starts playback without a second seek.
+Click again to cancel the start and leave the deck at the prepared position.
+
 The arrows below the current beat shift its number by one within the cycle.
 The next marker carries the correction; the clock and deck keep running.
 Marking beat one or changing mode clears the shift.

@@ -11,6 +11,7 @@ var DeckMidiClock = {
     autoAnchor: null,
     mode: 0,
     markedAnchor: -1,
+    snappedSource: null,
     manualAnchor: -1,
     liveTrim: 0,
     disabled: false,
@@ -159,6 +160,34 @@ var DeckMidiClock = {
                     ? visible : 1 + ((first % count) + count) % count);
     },
 
+    jumpToPhase(group, grid, count, phase) {
+        const mark = engine.getValue(group, "deck_beat_one");
+        const first = Number.isInteger(mark) && mark >= -1
+            ? mark : (this.autoFirstBar ? this.downbeatOffset : 0);
+        const diff = phase + first - grid;
+        let delta = diff - count * Math.round(diff / count);
+        if (grid + delta < -1e-8 && count > 1) delta += count;
+        if (Math.abs(delta) > 1e-8) engine.setValue(group, "midi_phase_jump", delta);
+    },
+
+    prepareOnOne(group) {
+        const grid = engine.getValue(group, "beatgrid_position");
+        const count = engine.getValue("[InternalClock]", "midi_clock_beats");
+        if (!Number.isFinite(grid) || grid < -1 ||
+                !Number.isInteger(count) || count < 1 || count > 127) return false;
+        const bpm = engine.getValue("[InternalClock]", "midi_clock_bpm");
+        if (Number.isFinite(bpm) && bpm > 0) engine.setValue(group, "bpm", bpm);
+        if (engine.getValue(group, "deck_beat_marked")) {
+            const saved = engine.getValue(group, "deck_first_saved_beat");
+            if (Number.isInteger(saved) && saved >= 0 && grid < saved) {
+                engine.setValue(group, "midi_start_at_mark", 1);
+                return true;
+            }
+        }
+        this.jumpToPhase(group, grid, count, 0);
+        return true;
+    },
+
     snapPhase(group, moveClock, alignOne = false) {
         const bpm = engine.getValue("[InternalClock]", "midi_clock_bpm");
         if (!this.barStart || this.disabled || (this.group === null && !this.running) ||
@@ -188,18 +217,8 @@ var DeckMidiClock = {
             if (!Number.isInteger(count) || count < 1 || count > 127) {
                 return;
             }
-            const mark = engine.getValue(group, "deck_beat_one");
-            const first = Number.isInteger(mark) && mark >= -1
-                ? mark : (this.autoFirstBar ? this.downbeatOffset : 0);
-            const diff = position - anchor + this.beatOffset + first - grid;
-            let delta = diff - count * Math.round(diff / count);
-            if (grid + delta < -1e-8 && count > 1) {
-                delta += count;
-            }
             engine.setValue(group, "bpm", bpm);
-            if (Math.abs(delta) > 1e-8) {
-                engine.setValue(group, "midi_phase_jump", delta);
-            }
+            this.jumpToPhase(group, grid, count, position - anchor + this.beatOffset);
             if (!engine.getValue(group, "play")) {
                 engine.setValue(group, "play", 1);
             }
@@ -215,6 +234,7 @@ var DeckMidiClock = {
             this.setCurrentBeat(1 + ((offset % count) + count) % count);
         }
         const anchor = position - phase + (this.running ? 0 : 1);
+        this.snappedSource = null;
         this.manualAnchor = anchor >= 0 ? anchor : -1;
         this.autoAnchor = anchor >= 0 ? null : anchor;
         this.beatOffset = this.running ? Math.max(0, this.currentBeat - 1) : 0;
@@ -230,7 +250,10 @@ var DeckMidiClock = {
             return;
         }
         const grid = engine.getValue(this.group, "beatgrid_position");
-        const first = grid - elapsed - this.beatOffset;
+        let first = grid - elapsed - this.beatOffset;
+        if (this.snappedSource === this.sourceRevision && Math.abs(first - Math.round(first)) < 1 / 24) {
+            first = Math.round(first);
+        }
         engine.setValue(this.group, "midi_cycle_first",
                 !this.isLive() && Number.isFinite(grid) && grid >= -1
                         ? 1 + ((first % count) + count) % count : 0);
@@ -255,9 +278,13 @@ var DeckMidiClock = {
 
     onMode(mode) {
         this.reset();
+        this.snappedSource = null;
         this.beatOffset = 0;
         this.mode = mode;
         this.disabled = mode === 0;
+        if (this.disabled) {
+            for (const deck of this.decks.values()) deck.setArmed(false);
+        }
         this.manualAnchor = mode === 1 ? this.markedAnchor : -1;
         this.liveTrim = 0;
         this.autoAnchor = null;
@@ -268,9 +295,19 @@ var DeckMidiClock = {
         this.followTempo();
     },
 
-    onMark(anchor) {
-        if (!Number.isFinite(anchor) || anchor < 0) {
+    onMark(position) {
+        if (!Number.isFinite(position) || position < 0) {
             return;
+        }
+        let anchor = position;
+        this.snappedSource = null;
+        if (this.group !== null && !this.isLive() && this.ready() &&
+                engine.getValue(this.group, "quantize") > 0) {
+            const grid = engine.getValue(this.group, "beatgrid_position");
+            if (Number.isFinite(grid) && grid >= -1) {
+                anchor += Math.round(grid) - grid;
+                this.snappedSource = this.sourceRevision;
+            }
         }
         this.markedAnchor = anchor;
         this.beatOffset = 0;
@@ -279,17 +316,23 @@ var DeckMidiClock = {
             this.setFirstBeatLight(true);
             return;
         }
-        this.manualAnchor = anchor;
-        this.autoAnchor = null;
+        this.manualAnchor = anchor >= 0 ? anchor : -1;
+        this.autoAnchor = anchor >= 0 ? null : anchor;
         this.liveTrim = 0;
-        this.lastGridTick = -1;
+        this.lastGridTick = Math.min(-1, Math.floor((position - anchor) * 24 + 1e-8));
         this.followTempo();
         if (engine.getValue("[InternalClock]", "midi_clock_bpm") > 0) {
-            this.onMidiPosition(anchor);
+            if (position < anchor) {
+                if (this.numberedBeats) {
+                    this.updateWaveform(position - anchor, engine.getValue("[InternalClock]", "midi_clock_beats"));
+                }
+            } else {
+                this.onMidiPosition(position, true);
+            }
         }
     },
 
-    onMidiPosition(position) {
+    onMidiPosition(position, marking = false) {
         if (!Number.isFinite(position)) {
             return;
         }
@@ -320,7 +363,7 @@ var DeckMidiClock = {
             return;
         }
         const maxTickAdvance = this.running && this.numberedBeats ? 12 : 1;
-        if (previous !== null && (tick < previous || tick - previous > maxTickAdvance)) {
+        if (!marking && previous !== null && (tick < previous || tick - previous > maxTickAdvance)) {
             this.reset();
             this.lastGridTick = tick;
             return;
@@ -328,12 +371,13 @@ var DeckMidiClock = {
         this.lastGridTick = tick;
         const count = this.numberedBeats ? engine.getValue("[InternalClock]", "midi_clock_beats") : 4;
         const ticksPerStart = this.manualAnchor >= 0 ? 24 * Math.max(1, count) : this.autoFirstBar ? 96 : 24;
-        const isDownbeat = tick >= 0 && tick % ticksPerStart === 0;
+        const isDownbeat = marking || (tick >= 0 && tick % ticksPerStart === 0);
         if (!this.running && isDownbeat && (previous !== null || Math.abs(position - anchor - tick / 24) < 1e-8)) {
             this.send(0xFA);
             this.running = true;
         }
         if (this.running) {
+            let firstBeat = false;
             if (this.numberedBeats &&
                     (previous === null || Math.floor(tick / 24) !== Math.floor(previous / 24))) {
                 const beat = ((Math.floor(tick / 24) + this.beatOffset) % count + count) % count + 1;
@@ -343,10 +387,23 @@ var DeckMidiClock = {
                 this.updateWaveform(position - anchor, count);
                 this.setCurrentBeat(beat);
                 this.setFirstBeatLight(beat === 1 && tick % 24 < 5);
+                firstBeat = beat === 1;
             } else if (tick % 24 >= 5 && this.firstBeatLit) {
                 this.setFirstBeatLight(false);
             }
             this.send(0xF8);
+            if (firstBeat) {
+                for (const [group, deck] of this.decks) {
+                    if (!deck.armed) continue;
+                    deck.setArmed(false);
+                    if (engine.getValue(group, "play") || this.isLive(group) ||
+                            !engine.getValue(group, "track_loaded") || engine.getValue(group, "reverse")) continue;
+                    const bpm = engine.getValue("[InternalClock]", "midi_clock_bpm");
+                    if (!Number.isFinite(bpm) || bpm <= 0) continue;
+                    engine.setValue(group, "bpm", bpm);
+                    engine.setValue(group, "play", 1);
+                }
+            }
         }
     },
 
@@ -419,6 +476,7 @@ var DeckMidiClock = {
         }
         for (const [group, deck] of this.decks) {
             if (!groups.has(group)) {
+                deck.setArmed(false);
                 deck.connections.forEach((connection) => connection.disconnect());
                 this.decks.delete(group);
             }
@@ -429,9 +487,16 @@ var DeckMidiClock = {
             }
             const active = () => engine.getValue(group, "play") === 1 ||
                 (this.barStart && this.isLive(group) && engine.getValue(group, "live_bpm") > 0);
-            const deck = {playing: active(), order: 0};
+            const deck = {playing: active(), order: 0, armed: false};
+            deck.setArmed = (armed) => {
+                if (deck.armed === armed) return;
+                if (armed && !this.prepareOnOne(group)) return;
+                deck.armed = armed;
+                engine.setValue(group, "midi_start_armed", armed ? 1 : 0);
+            };
             const update = () => {
                 const playing = active();
+                if (deck.armed && (playing || this.isLive(group))) deck.setArmed(false);
                 if (this.decks.get(group) !== deck || playing === deck.playing) {
                     return;
                 }
@@ -442,6 +507,14 @@ var DeckMidiClock = {
                 this.selectSource();
             };
             deck.connections = [
+                engine.makeConnection(group, "midi_start_on_one", (v) => {
+                    if (v > 0) deck.setArmed(!deck.armed && this.numberedBeats && !this.disabled &&
+                        !active() && !this.isLive(group) && !engine.getValue(group, "reverse") &&
+                        engine.getValue(group, "track_loaded") === 1 &&
+                        engine.getValue(group, "beatgrid_position") >= -1);
+                }),
+                engine.makeConnection(group, "track_loaded", () => deck.setArmed(false)),
+                engine.makeConnection(group, "reverse", (v) => v && deck.setArmed(false)),
                 engine.makeConnection(group, "snap_one_to_midi", (v) => v > 0 && this.alignDeckOne(group)),
                 engine.makeConnection(group, "snap_midi_to_one", (v) => v > 0 && this.snapPhase(group, true, true)),
                 engine.makeConnection(group, "snap_beat_to_midi", (v) => v > 0 && this.snapPhase(group, false)),

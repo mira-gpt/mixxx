@@ -69,8 +69,16 @@ class SliderEventHandler {
         }
     }
 
-    void mousePressEvent(T* pWidget, QMouseEvent* e) {
-        if (!m_bEventWhileDrag) {
+    void mousePressEvent(T* pWidget, QMouseEvent* e, bool deckVolume = false) {
+        if (deckVolume && e->button() == Qt::RightButton) {
+            m_bRightButtonPressed = true;
+            pWidget->setControlParameter(0.84);
+            onConnectedControlChanged(pWidget, 0.84);
+        } else if (deckVolume && e->button() == Qt::LeftButton && m_bEventWhileDrag) {
+            m_dStartMousePos = 0;
+            m_dStartHandlePos = 0;
+            mouseMoveEvent(pWidget, e);
+        } else if (!m_bEventWhileDrag) {
             m_dStartMousePos = 0;
             m_dStartHandlePos = 0;
             pWidget->mouseMoveEvent(e);

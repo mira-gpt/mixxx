@@ -5,6 +5,7 @@
 #include <QStylePainter>
 #include <QtDebug>
 
+#include "mixer/playermanager.h"
 #include "moc_wslidercomposed.cpp"
 #include "skin/legacy/skincontext.h"
 #include "util/debug.h"
@@ -213,6 +214,13 @@ void WSliderComposed::mouseReleaseEvent(QMouseEvent * e) {
 }
 
 void WSliderComposed::mousePressEvent(QMouseEvent * e) {
+    if (!m_connections.empty()) {
+        const auto& key = m_connections.front()->getKey();
+        if (key.item == QStringLiteral("volume") && PlayerManager::isDeckGroup(key.group)) {
+            m_handler.mousePressEvent(this, e, true);
+            return;
+        }
+    }
     m_handler.mousePressEvent(this, e);
 }
 

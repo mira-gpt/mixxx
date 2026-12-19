@@ -23,7 +23,7 @@ class LocalDjServer : public QLocalServer {
     LocalDjServer(PlayerManager* pPlayerManager, QObject* pParent);
     ~LocalDjServer() override;
 
-    QJsonObject status(bool visual = false) const;
+    QJsonObject status(bool visual = false, int melodyDeck = 0) const;
     void acceptClients();
     void readCommand(QLocalSocket* pClient);
     QJsonObject setPlayback(const QByteArray& payload);

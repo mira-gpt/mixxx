@@ -17,6 +17,7 @@ const wire = [];
 const jumps = [];
 const blueTargets = [];
 const playRequests = [];
+const savedStarts = [];
 const context = {
     midi: {
         sendShortMsg: (status, a, b) => {
@@ -43,6 +44,10 @@ const context = {
             return decks[group][key];
         },
         setValue: (group, key, value) => {
+            if (key === "midi_start_at_mark") {
+                savedStarts.push([group, decks[group].deck_first_saved_beat, value]);
+                return;
+            }
             if (key === "deck_one_midi_target") {
                 blueTargets.push([group, value]);
                 return;
@@ -56,7 +61,7 @@ const context = {
                 decks[group].play = value;
                 return;
             }
-            if (key === "midi_cycle_first" || key === "bpm") {
+            if (key === "midi_cycle_first" || key === "midi_start_armed" || key === "bpm") {
                 decks[group][key] = value;
                 return;
             }
@@ -564,4 +569,97 @@ globalEvent("midi_clock_manual_bpm", 129);
 globalEvent("midi_clock_override", 2);
 assert.equal(globalClock.midi_clock_bpm, 138);
 context.DeckMidiClock.shutdown();
+for (const count of [16, 32]) {
+    Object.assign(globalClock, {midi_clock_override: 1, midi_clock_manual_bpm: 128,
+        midi_clock_position: 0, midi_clock_anchor: -1, midi_clock_beats: count});
+    Object.assign(controls, {play: 0, track_loaded: 1, bpm: 115, beatgrid_position: 2.5,
+        deck_beat_one: 3, reverse: 0, live_source: 0});
+    playRequests.length = jumps.length = 0;
+    context.DeckMidiClock.init();
+    globalEvent("midi_clock_anchor", 0);
+    clickDeck("midi_start_on_one", 2);
+    assert.equal(controls.midi_start_armed, 1);
+    assert.deepEqual(jumps, [["[Channel2]", .5]]);
+    assert.equal(controls.bpm, 128);
+    for (let i = 1; i < count * 24; ++i) position(i / 24, 0);
+    globalEvent("midi_clock_manual_bpm", 130);
+    assert.deepEqual(playRequests, []);
+    assert.deepEqual(jumps, [["[Channel2]", .5]]);
+    position(count, 0);
+    assert.equal(globalClock.midi_clock_beat, 1);
+    assert.equal(controls.bpm, 130);
+    assert.equal(controls.midi_start_armed, 0);
+    assert.deepEqual(jumps, [["[Channel2]", .5]]);
+    assert.deepEqual(playRequests, [["[Channel2]", 1]]);
+    clickDeck("midi_start_on_one", 2);
+    assert.equal(controls.midi_start_armed, 0);
+    set("play", 0);
+    clickDeck("midi_start_on_one", 2);
+    globalEvent("midi_clock_manual_bpm", 132);
+    clickDeck("midi_start_on_one", 2);
+    assert.equal(controls.bpm, 130);
+    assert.equal(controls.midi_start_armed, 0);
+    clickDeck("midi_start_on_one", 2);
+    set("track_loaded", 0);
+    set("track_loaded", 1);
+    globalEvent("midi_clock_anchor", count);
+    assert.equal(playRequests.length, 1);
+    clickDeck("midi_start_on_one", 2);
+    globalEvent("midi_clock_override", 0);
+    assert.equal(controls.midi_start_armed, 0);
+    context.DeckMidiClock.shutdown();
+}
+for (const count of [16, 32]) {
+    for (const [grid, saved, expected] of [[0, 160, true], [0.2, 33, true],
+        [0, -2, false], [0, 0, false], [32, 16, false]]) {
+        Object.assign(globalClock, {midi_clock_override: 1, midi_clock_manual_bpm: 128,
+            midi_clock_position: 0, midi_clock_anchor: -1, midi_clock_beats: count});
+        Object.assign(controls, {play: 0, track_loaded: 1, beatgrid_position: grid,
+            deck_beat_one: 0, deck_beat_marked: saved !== -2 ? 1 : 0,
+            deck_first_saved_beat: saved, reverse: 0, live_source: 0});
+        savedStarts.length = playRequests.length = jumps.length = 0;
+        context.DeckMidiClock.init();
+        globalEvent("midi_clock_anchor", 0);
+        clickDeck("midi_start_on_one", 2);
+        assert.deepEqual(savedStarts, expected ? [["[Channel2]", saved, 1]] : []);
+        for (let i = 1; i < count * 24; ++i) position(i / 24, 0);
+        assert.deepEqual(savedStarts, expected ? [["[Channel2]", saved, 1]] : []);
+        assert.deepEqual(playRequests, []);
+        position(count, 0);
+        assert.deepEqual(savedStarts, expected ? [["[Channel2]", saved, 1]] : []);
+        assert.deepEqual(jumps, []);
+        assert.deepEqual(playRequests, [["[Channel2]", 1]]);
+        context.DeckMidiClock.shutdown();
+    }
+}
+for (const count of [16, 32]) {
+    Object.assign(globalClock, {midi_clock_override: 1, midi_clock_manual_bpm: 0,
+        midi_clock_position: 0, midi_clock_anchor: -1, midi_clock_beats: count});
+    Object.assign(other, {play: 1, quantize: 1, track_loaded: 1, reverse: 0,
+        live_source: 0, beat_next: 48000, beatgrid_position: 7.75});
+    controls.play = 0;
+    context.DeckMidiClock.init();
+    position(2, 7.75);
+    const before = markers.length;
+    globalEvent("midi_clock_anchor", 2);
+    assert.equal(other.midi_cycle_first, 9);
+    for (let i = 1; i < 6; ++i) position(2 + i / 24, 7.75 + i / 24);
+    assert.equal(markers.length, before);
+    position(2.25, 7.995);
+    assert.equal(other.midi_cycle_first, 9);
+    assert.equal(markers.length, before + 1);
+    assert.equal(globalClock.midi_clock_beat, 1);
+    for (let i = 1; i <= 30; ++i) position(2.25 + i / 24, 8 + i / 24);
+    globalEvent("midi_clock_anchor", 3.5);
+    assert.equal(other.midi_cycle_first, 10);
+    assert.equal(globalClock.midi_clock_beat, 1);
+    for (let i = 1; i <= 18; ++i) position(3.5 + i / 24, 9.25 + i / 24);
+    assert.equal(globalClock.midi_clock_beat, 2);
+    assert.equal(other.midi_cycle_first, 10);
+    other.quantize = 0;
+    position(4.5, 10.25);
+    globalEvent("midi_clock_anchor", 4.5);
+    assert.equal(other.midi_cycle_first, 11.25);
+    context.DeckMidiClock.shutdown();
+}
 console.log("Deck MIDI Clock tests passed");
